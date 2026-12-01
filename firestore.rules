@@ -27,6 +27,22 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Lich su sua doi: admin va nguoi xem DOC; chi admin TAO them; khong ai sua/xoa duoc (nhat ky bat bien).
+    // Moi dong phai mang dung thoi gian may chu (at == request.time) va dung email nguoi sua (by).
+    match /history/{hid} {
+      allow read: if isAdmin() || isViewer();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['at', 'by', 'action', 'summary', 'n', 'nd', 'tabs', 'detail', 'truncated'])
+        && request.resource.data.keys().hasAll(['at', 'by', 'action', 'summary', 'n', 'detail'])
+        && request.resource.data.at == request.time
+        && request.resource.data.by == me()
+        && request.resource.data.action is string && request.resource.data.action.size() < 300
+        && request.resource.data.summary is string && request.resource.data.summary.size() < 3000
+        && request.resource.data.n is int
+        && request.resource.data.detail is string && request.resource.data.detail.size() < 600000;
+      allow update, delete: if false;
+    }
+
     // Danh sach nguoi xem: chi admin doc/ghi.
     match /viewers/{email} {
       allow read, write: if isAdmin();

@@ -58,7 +58,9 @@
     async fetchAll() { return this._map(await fb.getDocs(fb.collection(db, 'sheets'))); },
 
     // changes: {id: {json, baseRev}} -> {id: newRev}. Loi 'conflict' neu co nguoi khac vua sua.
-    async save(changes) {
+    // entry (tuy chon): ban ghi lich su {action, summary, n, nd, tabs, detail, truncated} - ghi CUNG GIAO DICH voi du lieu
+    // nen khong the co thay doi nao duoc luu ma khong co dong lich su di kem.
+    async save(changes, entry) {
       const ids = Object.keys(changes);
       return fb.runTransaction(db, async (tx) => {
         const refs = ids.map((id) => fb.doc(db, 'sheets', id));
@@ -73,8 +75,29 @@
           const rev = changes[id].baseRev + 1; out[id] = rev;
           tx.set(refs[i], { data: changes[id].json, rev, updatedAt: fb.serverTimestamp(), updatedBy: user ? user.email : '' });
         });
+        if (entry) {
+          tx.set(fb.doc(fb.collection(db, 'history')), {
+            at: fb.serverTimestamp(), by: user ? user.email : '',
+            action: entry.action, summary: entry.summary, n: entry.n | 0, nd: entry.nd | 0,
+            tabs: entry.tabs || [], detail: entry.detail, truncated: !!entry.truncated
+          });
+        }
         return out;
       });
+    },
+
+    // Lich su sua doi, moi nhat truoc. cursor = gia tri tra ve tu lan goi truoc de tai tiep.
+    async listHistory(count, cursor) {
+      const parts = [fb.collection(db, 'history'), fb.orderBy('at', 'desc')];
+      if (cursor) parts.push(fb.startAfter(cursor));
+      parts.push(fb.limit(count));
+      const snap = await fb.getDocs(fb.query.apply(null, parts));
+      const items = []; let last = null;
+      snap.forEach((d) => {
+        const x = d.data(); last = d;
+        items.push({ id: d.id, at: x.at && x.at.toMillis ? x.at.toMillis() : null, by: x.by || '', action: x.action || '', summary: x.summary || '', n: x.n || 0, nd: x.nd || 0, tabs: x.tabs || [], detail: x.detail || '[]', truncated: !!x.truncated });
+      });
+      return { items, cursor: last, more: items.length === count };
     },
 
     async listViewers() {

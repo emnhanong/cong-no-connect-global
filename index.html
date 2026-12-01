@@ -46,6 +46,7 @@
     <div class="brand"><span class="ico">💼</span><span class="t">Quản lý công nợ</span><span class="co">Connect Global</span></div>
     <div class="grow"></div>
     <div id="meta" class="meta"></div>
+    <button id="btn-history" class="btn small ghost" title="Xem lại lịch sử sửa đổi: ngày giờ và nội dung từng lần sửa">🕘 Lịch sử sửa</button>
     <div class="who"><span id="who-email"></span><span id="who-role" class="badge view"></span><button id="btn-logout" class="btn small ghost">Đăng xuất</button></div>
   </header>
 
@@ -56,7 +57,7 @@
     <span class="vsep"></span>
     <button id="btn-viewers" class="btn">👥 Người xem</button>
     <button id="btn-backup" class="btn">💾 Sao lưu</button>
-    <button id="btn-import" class="btn">⬆️ Nhập dữ liệu</button>
+    <button id="btn-import" class="btn" title="Cập nhật web theo file Excel công nợ mới nhất (có bảng so sánh trước khi ghi)">⬆️ Đồng bộ từ Excel</button>
     <span class="grow"></span>
     <span id="savestate" class="savestate ok"></span>
   </div>
@@ -83,6 +84,7 @@
 <script src="util.js"></script>
 <script src="formula.js"></script>
 <script src="model.js"></script>
+<script src="history.js"></script>
 <script src="grid.js"></script>
 <script src="store-firebase.js"></script>
 <script src="app.js"></script>

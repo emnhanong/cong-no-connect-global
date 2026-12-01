@@ -1,7 +1,7 @@
 /* Dieu phoi: dang nhap, phan quyen, hien thi 4 tab, sua truc tiep (admin), luu len Firestore */
 (function (g) {
   'use strict';
-  const CN = g.CN, U = CN.util, M = CN.model, OPS = M.ops;
+  const CN = g.CN, U = CN.util, M = CN.model, OPS = M.ops, HX = CN.history;
   const $ = (id) => document.getElementById(id);
 
   const TABS = [
@@ -10,7 +10,7 @@
     { id: 'tong_hop', name: 'TỔNG HỢP', color: '#548235' },
     { id: 'lich_su', name: 'LỊCH SỬ THANH TOÁN', color: '#7F6000' }
   ];
-  const S = { store: null, user: null, role: null, book: null, revs: {}, meta: {}, active: 'phai_thu', edit: false, undo: [], grid: null, busy: 0, chain: Promise.resolve(), unsub: null, hitIdx: -1, built: false };
+  const S = { store: null, user: null, role: null, book: null, revs: {}, persisted: {}, meta: {}, active: 'phai_thu', edit: false, undo: [], grid: null, busy: 0, chain: Promise.resolve(), unsub: null, hitIdx: -1, built: false };
 
   // ------------------------------------------------------------ tien ich DOM
   function h(tag, props) {
@@ -39,7 +39,7 @@
   }
   function modal(title, body, buttons, opt) {
     const root = $('modal-root'); closeModal();
-    const box = h('div', { class: 'modal' + (opt && opt.wide ? ' wide' : '') }, h('div', { class: 'modal-h' }, h('span', { text: title }), h('button', { class: 'x', title: 'Đóng', onclick: closeModal, text: '×' })), h('div', { class: 'modal-b' }, body),
+    const box = h('div', { class: 'modal' + (opt && opt.wide ? ' wide' : '') + (opt && opt.xwide ? ' xwide' : '') }, h('div', { class: 'modal-h' }, h('span', { text: title }), h('button', { class: 'x', title: 'Đóng', onclick: closeModal, text: '×' })), h('div', { class: 'modal-b' }, body),
       h('div', { class: 'modal-f' }, (buttons || []).map((b) => h('button', { class: 'btn ' + (b.cls || ''), onclick: b.onclick, text: b.text }))));
     const bg = h('div', { class: 'modal-bg', onmousedown: (e) => { if (e.target === bg) closeModal(); } }, box);
     root.appendChild(bg);
@@ -50,7 +50,10 @@
   function confirmBox(title, msg, okText, onOk, danger) {
     modal(title, h('p', { class: 'pre', text: msg }), [{ text: 'Hủy', onclick: closeModal }, { text: okText || 'Đồng ý', cls: danger ? 'danger' : 'primary', onclick: () => { closeModal(); onOk(); } }]);
   }
-  const fmtTs = (ms) => { if (!ms) return ''; const d = new Date(ms); const p = (n) => (n < 10 ? '0' : '') + n; return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+  const p2 = (n) => (n < 10 ? '0' : '') + n;
+  const fmtTs = (ms) => { if (!ms) return ''; const d = new Date(ms); return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()); };
+  const fmtTsFull = (ms) => { if (!ms) return '(đang ghi…)'; const d = new Date(ms); return fmtTs(ms) + ':' + p2(d.getSeconds()); };
+  const fmtDay = (ms) => { if (!ms) return 'Vừa xong'; const d = new Date(ms); return ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'][d.getDay()] + ', ' + p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear(); };
 
   // ------------------------------------------------------------ khoi dong / dang nhap
   async function boot() {
@@ -74,7 +77,7 @@
   }
   function teardown() {
     if (S.unsub) { try { S.unsub(); } catch (e) {} S.unsub = null; }
-    S.book = null; S.revs = {}; S.meta = {}; S.undo = []; S.edit = false; S.built = false; S.busy = 0; S.chain = Promise.resolve(); S.role = null;
+    S.book = null; S.revs = {}; S.persisted = {}; S.meta = {}; S.undo = []; S.edit = false; S.built = false; S.busy = 0; S.chain = Promise.resolve(); S.role = null;
     $('host').innerHTML = ''; closeModal(); hideMenu();
   }
 
@@ -99,7 +102,7 @@
       const d = map[t.id];
       if (S.book.sheets[t.id] && (S.revs[t.id] || 0) >= d.rev) continue;
       if (S.busy && S.book.sheets[t.id]) continue;          // dang luu: ban ghi vong ve se co cung rev
-      try { S.book.sheets[t.id] = new M.Sheet(JSON.parse(d.json)); S.revs[t.id] = d.rev; changed = true; } catch (e) { toast('Dữ liệu tab ' + t.name + ' bị lỗi định dạng', 'err'); }
+      try { const sh = new M.Sheet(JSON.parse(d.json)); S.book.sheets[t.id] = sh; S.revs[t.id] = d.rev; S.persisted[t.id] = JSON.stringify(sh.d); changed = true; } catch (e) { toast('Dữ liệu tab ' + t.name + ' bị lỗi định dạng', 'err'); }
     }
     let last = null; for (const t of have) { const d = map[t.id]; if (!last || (d.updatedAt || 0) > (last.updatedAt || 0)) last = d; }
     S.meta = last ? { at: last.updatedAt, by: last.updatedBy } : {};
@@ -160,12 +163,18 @@
 
   // ------------------------------------------------------------ luu (admin)
   function pushUndo(ids) { S.undo.push({ snap: S.book.snapshot(ids), tab: S.active }); if (S.undo.length > 20) S.undo.shift(); updateAdminButtons(); }
-  function save(ids) {
+  // label = ten thao tac hien trong "Lich su sua". Trang thai cua cac tab duoc chup NGAY luc thao tac (khong doi den luc gui),
+  // moi lan luu so voi ban da luu truoc do -> ghi 1 dong lich su (ngay gio, nguoi sua, tung o cu -> moi) CUNG GIAO DICH voi du lieu.
+  function save(ids, label) {
     ids = Array.from(new Set(ids)); S.busy++; setSave('saving', 'Đang lưu…');
+    const snaps = {}; for (const id of ids) snaps[id] = JSON.stringify(S.book.sheets[id].d);
     const job = S.chain.then(async () => {
-      const ch = {}; for (const id of ids) ch[id] = { json: JSON.stringify(S.book.sheets[id].d), baseRev: S.revs[id] || 0 };
-      const out = await S.store.save(ch);
-      for (const id of Object.keys(out)) S.revs[id] = out[id];
+      const changed = ids.filter((id) => S.persisted[id] !== snaps[id]);
+      if (!changed.length) return;                                   // khong co gi khac ban da luu -> khong ghi
+      const ch = {}; for (const id of changed) ch[id] = { json: snaps[id], baseRev: S.revs[id] || 0 };
+      const entry = HX.makeEntry({ ids: changed, before: S.persisted, after: snaps, label: label || 'Chỉnh sửa' });
+      const out = await S.store.save(ch, entry);
+      for (const id of Object.keys(out)) { S.revs[id] = out[id]; S.persisted[id] = snaps[id]; }
     });
     S.chain = job.catch(() => {});
     return job.then(() => { S.busy--; if (!S.busy) { setSave('ok', 'Đã lưu'); } }, async (e) => {
@@ -176,7 +185,7 @@
   }
   async function reloadAll() {
     try {
-      const map = await S.store.fetchAll(); S.book = null; S.revs = {}; S.undo = []; S.built = false; S.busy = 0; S.chain = Promise.resolve(); onData(map); setSave('ok', 'Đã tải lại');
+      const map = await S.store.fetchAll(); S.book = null; S.revs = {}; S.persisted = {}; S.undo = []; S.built = false; S.busy = 0; S.chain = Promise.resolve(); onData(map); setSave('ok', 'Đã tải lại');
     } catch (e) { toast('Không tải lại được: ' + (e.message || e.code), 'err'); }
   }
 
@@ -192,18 +201,18 @@
     const sh = cur(); pushUndo([S.active]);
     try { sh.setInput(ref, text); afterCellEdit(sh, ref); }
     catch (e) { S.undo.pop(); toast(e.message, 'err'); renderGrid(true); return; }
-    renderGrid(true); save([S.active]);
+    renderGrid(true); save([S.active], 'Sửa ô ' + ref);
   }
-  function doEdit(ids, fn, okMsg) {
+  function doEdit(ids, fn, okMsg, label) {
     pushUndo(ids);
-    try { const r = fn(); renderGrid(true); save(ids); if (okMsg) toast(okMsg); return r; }
+    try { const r = fn(); renderGrid(true); save(ids, label || okMsg || 'Chỉnh sửa'); if (okMsg) toast(okMsg); return r; }
     catch (e) { const u = S.undo.pop(); if (u) S.book.restore(u.snap); toast(e.message, 'err'); renderGrid(true); updateAdminButtons(); }
   }
   function undo() {
     const u = S.undo.pop(); if (!u) return;
     S.book.restore(u.snap); const ids = Object.keys(u.snap);
     if (ids.indexOf(S.active) < 0 && u.tab) S.active = u.tab;
-    renderTabs(); renderGrid(true); save(ids); updateAdminButtons(); toast('Đã hoàn tác');
+    renderTabs(); renderGrid(true); save(ids, 'Hoàn tác'); updateAdminButtons(); toast('Đã hoàn tác');
   }
 
   // ------------------------------------------------------------ menu chuot phai
@@ -215,12 +224,12 @@
     const items = [['✏️  Sửa ô ' + ref, () => S.grid.beginEdit(ref)], ['🔗  Gắn / sửa liên kết…', () => linkDialog(ref)]];
     if (dataRow) {
       items.push(['✅  Đánh dấu đã thanh toán…', () => payDialog(p.r)]);
-      items.push(['🎨  Tô lại dòng theo trạng thái', () => doEdit([sid], () => { if (!OPS.restyleByStatus(sh, p.r)) throw new Error('Không tìm thấy dòng mẫu cùng trạng thái'); }, 'Đã tô lại dòng ' + p.r)]);
+      items.push(['🎨  Tô lại dòng theo trạng thái', () => doEdit([sid], () => { if (!OPS.restyleByStatus(sh, p.r)) throw new Error('Không tìm thấy dòng mẫu cùng trạng thái'); }, 'Đã tô lại dòng ' + p.r, 'Tô lại dòng ' + p.r + ' theo trạng thái')]);
     }
     items.push(null);
-    items.push(['⬆️  Chèn dòng phía trên', () => doEdit([sid], () => { OPS.insertRowAbove(sh, p.r); }, 'Đã chèn dòng')]);
-    items.push(['⬇️  Chèn dòng phía dưới', () => doEdit([sid], () => { OPS.insertRowBelow(sh, p.r); }, 'Đã chèn dòng')]);
-    items.push(['🗑️  Xóa dòng ' + p.r, () => confirmBox('Xóa dòng ' + p.r, 'Xóa hẳn dòng ' + p.r + ' của tab ' + sh.name + '?\nCó thể bấm "Hoàn tác" ngay sau đó.', 'Xóa dòng', () => doEdit([sid], () => { OPS.deleteRow(sh, p.r); S.grid.sel = null; }, 'Đã xóa dòng'), true)]);
+    items.push(['⬆️  Chèn dòng phía trên', () => doEdit([sid], () => { OPS.insertRowAbove(sh, p.r); }, 'Đã chèn dòng', 'Chèn dòng phía trên dòng ' + p.r)]);
+    items.push(['⬇️  Chèn dòng phía dưới', () => doEdit([sid], () => { OPS.insertRowBelow(sh, p.r); }, 'Đã chèn dòng', 'Chèn dòng phía dưới dòng ' + p.r)]);
+    items.push(['🗑️  Xóa dòng ' + p.r, () => confirmBox('Xóa dòng ' + p.r, 'Xóa hẳn dòng ' + p.r + ' của tab ' + sh.name + '?\nCó thể bấm "Hoàn tác" ngay sau đó.', 'Xóa dòng', () => doEdit([sid], () => { OPS.deleteRow(sh, p.r); S.grid.sel = null; }, 'Đã xóa dòng', 'Xóa dòng ' + p.r), true)]);
     const m = $('menu'); m.innerHTML = '';
     for (const it of items) {
       if (!it) { m.appendChild(h('div', { class: 'sep' })); continue; }
@@ -241,7 +250,7 @@
         const v = inp.value.trim();
         if (v && !U.isHttpUrl(v)) { toast('Chỉ chấp nhận liên kết http:// hoặc https://', 'err'); return; }
         closeModal();
-        doEdit([S.active], () => { const c = sh.ensure(ref); if (v) { c.l = v; if (c.v === undefined) c.v = '📄 Xem hóa đơn'; } else delete c.l; sh.cleanup(ref); }, v ? 'Đã gắn liên kết' : 'Đã gỡ liên kết');
+        doEdit([S.active], () => { const c = sh.ensure(ref); if (v) { c.l = v; if (c.v === undefined) c.v = '📄 Xem hóa đơn'; } else delete c.l; sh.cleanup(ref); }, v ? 'Đã gắn liên kết' : 'Đã gỡ liên kết', (v ? 'Gắn liên kết ô ' : 'Gỡ liên kết ô ') + ref);
       } }]);
   }
 
@@ -277,7 +286,7 @@
         try {
           res = OPS.markPaid(S.book, { sheetId: sid, row, date, amount: amt, method: f.method.value, bank: f.bank.value.trim(), doc: f.doc.value.trim(), note: f.note.value.trim() });
         } catch (e) { const u = S.undo.pop(); if (u) S.book.restore(u.snap); toast(e.message, 'err'); renderGrid(true); updateAdminButtons(); return; }
-        renderTabs(); renderGrid(true); save(res.changed);
+        renderTabs(); renderGrid(true); save(res.changed, 'Đánh dấu đã thanh toán — ' + sh.str('B' + row) + (res.full ? '' : ' (một phần)'));
         toast(res.full ? 'Đã đánh dấu thanh toán đủ. Đã cập nhật TỔNG HỢP và LỊCH SỬ.' : 'Đã ghi nhận thanh toán một phần.');
       } }]);
   }
@@ -301,11 +310,12 @@
   }
 
   // ------------------------------------------------------------ nhap / sao luu
+  // Dong bo tu Excel: chon file seed (xuat tu Excel) -> xem BANG SO SANH voi du lieu dang chay -> xac nhan moi ghi.
   function openImport() {
     const file = h('input', { type: 'file', accept: '.json,application/json' });
-    modal('Nhập dữ liệu từ file JSON', h('div', { class: 'form' }, h('p', { class: 'hint', text: 'Chọn file CONG_NO_WEB_SEED.json (hoặc file sao lưu). Dữ liệu hiện có trên hệ thống sẽ bị GHI ĐÈ.' }), file), [
+    modal('Đồng bộ từ file Excel (JSON)', h('div', { class: 'form' }, h('p', { class: 'hint', text: 'Chọn file CONG_NO_WEB_SEED.json (xuất từ file Excel công nợ) hoặc file sao lưu. Web sẽ so sánh với dữ liệu đang chạy và liệt kê TỪNG Ô thay đổi để anh kiểm tra trước khi ghi. Chưa ghi gì cho đến khi anh xác nhận.' }), file), [
       { text: 'Hủy', onclick: closeModal },
-      { text: 'Nhập và ghi đè', cls: 'danger', onclick: async () => {
+      { text: 'Xem thay đổi →', cls: 'primary', onclick: async () => {
         const f = file.files[0]; if (!f) { toast('Chọn file trước', 'err'); return; }
         try {
           const seed = JSON.parse(await f.text());
@@ -313,16 +323,142 @@
           const need = TABS.map((t) => t.id).filter((id) => !seed.sheets[id]);
           if (need.length) throw new Error('Thiếu tab: ' + need.join(', '));
           const bk = M.Book.fromSeed(seed);
-          const ch = {}; for (const t of TABS) ch[t.id] = { json: JSON.stringify(bk.sheets[t.id].d), baseRev: S.revs[t.id] || 0 };
-          closeModal(); setSave('saving', 'Đang nhập…');
-          let out;
-          try { out = await S.store.save(ch); }
-          catch (e) {
-            if (e.code === 'conflict') { const cur2 = await S.store.fetchAll(); for (const t of TABS) ch[t.id].baseRev = cur2[t.id] ? cur2[t.id].rev : 0; out = await S.store.save(ch); } else throw e;
-          }
-          S.book = bk; S.revs = out; S.undo = []; S.built = false; setSave('ok', 'Đã nhập'); buildApp(); toast('Đã nhập dữ liệu thành công');
-        } catch (e) { toast('Nhập thất bại: ' + (e.message || e.code), 'err'); setSave('err', 'Lỗi'); }
+          const after = {}; for (const t of TABS) after[t.id] = JSON.stringify(bk.sheets[t.id].d);
+          const ids = TABS.map((t) => t.id).filter((id) => S.persisted[id] !== after[id]);
+          const entry = ids.length ? HX.makeEntry({ ids, before: S.persisted, after, label: 'Đồng bộ từ file Excel (' + f.name + ')' }) : null;
+          previewImport(bk, after, ids, entry);
+        } catch (e) { toast('Đọc file thất bại: ' + (e.message || e.code), 'err'); }
       } }]);
+  }
+  function previewImport(bk, after, ids, entry) {
+    if (!entry) { modal('Đồng bộ từ Excel', h('p', { text: '✅ File Excel và web đang KHỚP NHAU — không có gì cần cập nhật.' }), [{ text: 'Đóng', cls: 'primary', onclick: closeModal }]); return; }
+    const first = !S.book;
+    const body = h('div', null,
+      h('div', { class: 'info' }, h('b', { text: first ? 'Nhập dữ liệu lần đầu' : 'Web sẽ được cập nhật theo file Excel' }), h('br'), entry.summary),
+      first ? null : h('p', { class: 'hint', text: 'Bên dưới là các ô trên web SẼ BỊ ĐỔI. Nếu thấy thay đổi nào không phải do lần cập nhật Excel này (ví dụ dòng chỉ có trên web), bấm Hủy và kiểm tra lại.' }),
+      first ? null : changeTable(HX.parseDetail(entry.detail), { max: 150 }));
+    modal('Xem trước thay đổi', body, [
+      { text: 'Hủy', onclick: closeModal },
+      { text: 'Ghi đè lên web', cls: 'danger', onclick: () => { closeModal(); doImport(bk, after, ids, entry); } }], { xwide: true });
+  }
+  async function doImport(bk, after, ids, entry) {
+    const mk = () => { const ch = {}; for (const id of ids) ch[id] = { json: after[id], baseRev: S.revs[id] || 0 }; return ch; };
+    S.busy++; setSave('saving', 'Đang đồng bộ…');
+    try {
+      let out;
+      try { out = await S.store.save(mk(), entry); }
+      catch (e) {
+        if (e.code !== 'conflict') throw e;
+        const cur2 = await S.store.fetchAll(); for (const id of ids) S.revs[id] = cur2[id] ? cur2[id].rev : 0;
+        out = await S.store.save(mk(), entry);
+      }
+      if (!S.book) S.book = bk; else for (const id of ids) S.book.sheets[id] = bk.sheets[id];
+      for (const id of ids) { S.revs[id] = out[id]; S.persisted[id] = after[id]; }
+      S.undo = []; S.built = false; setSave('ok', 'Đã đồng bộ'); buildApp(); toast('Đã đồng bộ từ Excel: ' + entry.summary.slice(0, 120));
+    } catch (e) { toast('Đồng bộ thất bại: ' + (e.message || e.code), 'err'); setSave('err', 'Lỗi'); }
+    finally { S.busy--; }
+  }
+
+  // ------------------------------------------------------------ lich su sua doi
+  const tabInfo = (id) => TABS.find((t) => t.id === id) || { name: id, color: '#667' };
+  const dash = (v) => (v === '' || v === undefined || v === null ? h('i', { class: 'nil', text: '(trống)' }) : String(v));
+  // bang liet ke cac o thay doi (dung cho lich su va xem truoc dong bo)
+  function changeTable(items, opt) {
+    opt = opt || {}; const max = opt.max || 400;
+    const direct = items.filter((x) => !x.d), derived = items.filter((x) => x.d);
+    const wrap = h('div', { class: 'hist-wrap' });
+    let showDerived = false;
+    function draw() {
+      wrap.innerHTML = '';
+      const list = (showDerived ? items : direct); const shown = list.slice(0, max);
+      const tb = h('tbody');
+      for (const it of shown) {
+        if (it.k === 'note') { tb.appendChild(h('tr', { class: 'note' }, h('td', { colspan: 6, text: '📝 ' + it.v }))); continue; }
+        const ti = tabInfo(it.t); const chip = h('span', { class: 'chip', style: 'background:' + ti.color, text: ti.name });
+        const tr = h('tr', { class: it.d ? 'der' : '' });
+        if (it.k === 'add' || it.k === 'del' || it.k === 'fmt') {
+          const ico = it.k === 'add' ? '➕ Thêm dòng' : it.k === 'del' ? '➖ Xóa dòng' : '🎨 Đổi màu/định dạng dòng';
+          tr.appendChild(h('td', null, chip)); tr.appendChild(h('td', { class: 'r', text: it.r }));
+          tr.appendChild(h('td', { colspan: 4, class: it.k }, h('b', { text: ico + (it.l ? ': ' + it.l : '') }), it.v ? h('div', { class: 'rv', text: it.v }) : null));
+        } else {
+          tr.appendChild(h('td', null, chip)); tr.appendChild(h('td', { class: 'r', text: it.r }));
+          tr.appendChild(h('td', { text: it.l || '' })); tr.appendChild(h('td', { class: 'col', text: (it.h || '') + (it.h ? ' (' + it.c + ')' : it.c) + (it.kind === 'link' ? ' · liên kết' : it.kind === 'f' ? ' · công thức' : '') }));
+          tr.appendChild(h('td', { class: 'old' }, dash(it.o))); tr.appendChild(h('td', { class: 'new' }, dash(it.n)));
+        }
+        tb.appendChild(tr);
+      }
+      wrap.appendChild(h('table', { class: 'hist-tbl' }, h('thead', null, h('tr', null, ['Tab', 'Dòng', 'Khách / nội dung', 'Cột', 'Trước', 'Sau'].map((x) => h('th', { text: x })))), tb));
+      if (list.length > shown.length) wrap.appendChild(h('p', { class: 'hint', text: '… còn ' + (list.length - shown.length) + ' thay đổi nữa không hiển thị hết ở đây.' }));
+      if (derived.length) wrap.appendChild(h('button', { class: 'btn small ghost', onclick: () => { showDerived = !showDerived; draw(); }, text: showDerived ? 'Ẩn các ô tự tính lại' : 'Hiện thêm ' + derived.length + ' ô tự tính lại (công thức, do ô khác đổi)' }));
+    }
+    draw(); return wrap;
+  }
+
+  function openHistory() {
+    const PAGE = 30; const state = { items: [], cursor: null, more: true, loading: false };
+    const list = h('div', { class: 'hist-list' }), more = h('button', { class: 'btn', text: 'Tải thêm' }), q = h('input', { type: 'search', placeholder: 'Lọc: tên khách, MAWB, người sửa, nội dung…', autocomplete: 'off' });
+    const count = h('span', { class: 'hint hcount' });
+    function matches(e, term) {
+      if (!term) return true; term = term.toLowerCase();
+      return (e.summary + ' ' + e.action + ' ' + e.by + ' ' + fmtTsFull(e.at) + ' ' + e.detail).toLowerCase().indexOf(term) >= 0;
+    }
+    function draw() {
+      list.innerHTML = ''; const term = q.value.trim(); let lastDay = '', shown = 0;
+      for (const e of state.items) {
+        if (!matches(e, term)) continue; shown++;
+        const day = fmtDay(e.at); if (day !== lastDay) { list.appendChild(h('div', { class: 'hist-day', text: day })); lastDay = day; }
+        const card = h('div', { class: 'hist-item' },
+          h('div', { class: 'top' }, h('span', { class: 'hist-time', text: fmtTsFull(e.at) }), h('span', { class: 'hist-by', text: e.by }), h('span', { class: 'hist-act', text: e.action })),
+          h('div', { class: 'hist-sum', text: e.summary }));
+        const items = HX.parseDetail(e.detail);
+        if (items.length) {
+          const det = h('details', null, h('summary', { text: 'Xem chi tiết từng ô (' + items.filter((x) => !x.d && x.k !== 'note').length + ' thay đổi' + (e.nd ? ' + ' + e.nd + ' ô tự tính lại' : '') + ')' }));
+          let built = false; det.addEventListener('toggle', () => { if (det.open && !built) { built = true; det.appendChild(changeTable(items)); if (e.truncated) det.appendChild(h('p', { class: 'hint', text: '⚠ Lần thay đổi này quá lớn — chỉ lưu chi tiết một phần các ô đầu tiên.' })); } });
+          card.appendChild(det);
+        }
+        list.appendChild(card);
+      }
+      if (!state.items.length && !state.loading) list.appendChild(h('div', { class: 'empty', text: 'Chưa có thay đổi nào được ghi lại. Từ nay mọi lần sửa trên web hoặc đồng bộ từ Excel sẽ hiện ở đây, kèm ngày giờ, người sửa và từng ô cũ → mới.' }));
+      else if (term && !shown) list.appendChild(h('div', { class: 'empty', text: 'Không có mục nào khớp "' + term + '" trong ' + state.items.length + ' mục đã tải.' + (state.more ? ' Bấm "Tải thêm" để tìm xa hơn.' : '') }));
+      count.textContent = state.items.length ? 'Đã tải ' + state.items.length + ' lần sửa' + (state.more ? '' : ' (hết)') : '';
+      more.hidden = !state.more || !state.items.length;
+    }
+    async function load(reset) {
+      if (state.loading) return; state.loading = true; more.disabled = true;
+      if (reset) { state.items = []; state.cursor = null; state.more = true; list.textContent = 'Đang tải…'; }
+      try {
+        const r = await S.store.listHistory(PAGE, state.cursor);
+        state.items = state.items.concat(r.items); state.cursor = r.cursor; state.more = r.more;
+      } catch (e) { list.textContent = ''; toast('Không tải được lịch sử: ' + (e.message || e.code), 'err'); }
+      state.loading = false; more.disabled = false; draw();
+    }
+    more.addEventListener('click', () => load(false));
+    q.addEventListener('input', draw);
+    const reload = h('button', { class: 'btn', onclick: () => load(true), text: '↻ Tải lại' });
+    const csv = h('button', { class: 'btn', onclick: () => exportHistoryCsv(state.items.filter((e) => matches(e, q.value.trim()))), text: '⬇️ Xuất CSV' });
+    modal('🕘 Lịch sử sửa đổi', h('div', null,
+      h('p', { class: 'hint', text: 'Mỗi lần sửa trên web hoặc đồng bộ từ Excel đều được ghi lại cùng lúc với dữ liệu: ngày giờ (giờ máy chủ), người sửa, nội dung từng ô (cũ → mới). Nhật ký chỉ thêm vào, không ai sửa hay xóa được.' }),
+      h('div', { class: 'histbar' }, q, reload, csv), count, list, h('div', { class: 'center' }, more)),
+      [{ text: 'Đóng', onclick: closeModal }], { xwide: true });
+    load(true);
+  }
+  function exportHistoryCsv(entries) {
+    if (!entries.length) { toast('Chưa có gì để xuất', 'err'); return; }
+    const esc = (s) => '"' + String(s === undefined || s === null ? '' : s).replace(/"/g, '""') + '"';
+    const head = ['Thời gian', 'Người sửa', 'Thao tác', 'Tab', 'Dòng', 'Khách / nội dung', 'Cột', 'Loại', 'Giá trị cũ', 'Giá trị mới', 'Ô tự tính lại'];
+    const lines = [head.map(esc).join(',')];
+    for (const e of entries) {
+      const items = HX.parseDetail(e.detail);
+      if (!items.length) { lines.push([fmtTsFull(e.at), e.by, e.action, '', '', e.summary, '', '', '', '', ''].map(esc).join(',')); continue; }
+      for (const it of items) {
+        const kind = it.k === 'cell' ? (it.kind === 'link' ? 'Liên kết' : it.kind === 'f' ? 'Công thức' : 'Sửa ô') : it.k === 'add' ? 'Thêm dòng' : it.k === 'del' ? 'Xóa dòng' : it.k === 'fmt' ? 'Đổi màu' : 'Ghi chú';
+        lines.push([fmtTsFull(e.at), e.by, e.action, it.t ? tabInfo(it.t).name : '', it.r || '', it.l || it.v || '', it.k === 'cell' ? (it.h ? it.h + ' (' + it.c + ')' : it.c) : '', kind, it.o || '', it.k === 'cell' ? it.n || '' : (it.k === 'add' ? it.v : ''), it.d ? 'x' : ''].map(esc).join(','));
+      }
+    }
+    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: 'lich-su-sua-cong-no-' + new Date().toISOString().slice(0, 10) + '.csv' });
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    toast('Đã tải file CSV lịch sử (chứa số liệu công nợ)');
   }
   function backup() {
     if (!S.book) return;
@@ -348,6 +484,7 @@
     $('btn-undo').addEventListener('click', undo);
     $('btn-pay').addEventListener('click', () => { const ref = S.grid && S.grid.sel; if (!ref) { toast('Bấm chọn một dòng công nợ trước', 'err'); return; } payDialog(U.parseRef(ref).r); });
     $('btn-viewers').addEventListener('click', openViewers);
+    $('btn-history').addEventListener('click', openHistory);
     $('btn-backup').addEventListener('click', backup);
     $('btn-import').addEventListener('click', openImport);
     $('zoom').addEventListener('change', (e) => { applyZoom(); try { localStorage.setItem('cn_zoom', e.target.value); } catch (x) {} });

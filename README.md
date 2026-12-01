@@ -2,8 +2,8 @@
 
 Web xem/sửa công nợ giống file Excel (4 tab: PHẢI THU, PHẢI TRẢ, TỔNG HỢP, LỊCH SỬ THANH TOÁN).
 
-- **Admin** (1 tài khoản Google): sửa trực tiếp, chèn/xóa dòng, "Đánh dấu đã thanh toán", hoàn tác, quản lý người xem, sao lưu/nhập dữ liệu.
-- **Người xem** (email do admin thêm): chỉ xem, tìm kiếm, in.
+- **Admin** (1 tài khoản Google): sửa trực tiếp, chèn/xóa dòng, "Đánh dấu đã thanh toán", hoàn tác, quản lý người xem, sao lưu, đồng bộ từ Excel.
+- **Người xem** (email do admin thêm): chỉ xem, tìm kiếm, in, xem Lịch sử sửa.
 - Người lạ / email chưa được thêm: không xem được gì.
 
 ## Bảo mật — đọc kỹ
@@ -16,6 +16,8 @@ Repo này (và trang GitHub Pages) **chỉ chứa mã giao diện, không chứa
 | Email trong danh sách `viewers` | có | **không** |
 | Còn lại | không | không |
 
+Lịch sử sửa đổi (`history`): admin và người xem **đọc** được; chỉ admin **thêm** được (kèm giờ máy chủ + email thật của người sửa); **không ai sửa/xóa** được → nhật ký bất biến. Muốn chỉ admin xem lịch sử: đổi `allow read: if isAdmin() || isViewer();` trong khối `match /history/{hid}` thành `allow read: if isAdmin();`.
+
 Không bao giờ commit: file seed `*.json`, file sao lưu, file Excel công nợ (đã chặn trong `.gitignore`). `firebase-config.js` chứa khóa web của Firebase — loại khóa này công khai theo thiết kế, không phải bí mật.
 
 ## Cài đặt lần đầu
@@ -27,7 +29,7 @@ Không bao giờ commit: file seed `*.json`, file sao lưu, file Excel công n�
    - *Firestore → Rules*: dán nội dung `firestore.rules`, **thay `ADMIN_EMAIL` bằng email Google của admin (chữ thường)**, bấm Publish.
    - *Project settings → Your apps → Web (`</>`)*: đăng ký app, copy `firebaseConfig` vào `firebase-config.js`.
 2. **GitHub Pages**: đẩy repo lên GitHub → *Settings → Pages → Deploy from a branch → `main` / root*.
-3. Mở trang, đăng nhập bằng Google của admin → bấm **⬆️ Nhập dữ liệu** → chọn file `CONG_NO_WEB_SEED.json`.
+3. Mở trang, đăng nhập bằng Google của admin → bấm **⬆️ Đồng bộ từ Excel** → chọn file `CONG_NO_WEB_SEED.json`.
 4. Bấm **👥 Người xem** để thêm email người được xem.
 
 ## Tạo file seed từ Excel
@@ -37,7 +39,15 @@ pip install openpyxl
 python3 export_seed.py Quan_ly_cong_no_2026_NEW.xlsx CONG_NO_WEB_SEED.json
 ```
 
-File seed chứa toàn bộ số liệu — chỉ giữ trên máy admin. Nhập lại seed sẽ **ghi đè** dữ liệu trên web.
+File seed chứa toàn bộ số liệu — chỉ giữ trên máy admin.
+
+**Quy định: mỗi lần cập nhật file Excel công nợ thì phải đồng bộ lên web ngay.** Xuất lại seed → **⬆️ Đồng bộ từ Excel** → web hiện *bảng so sánh* (từng ô: trước → sau, dòng thêm/xóa) → kiểm tra → **Ghi đè lên web**. Nếu bảng có thay đổi không phải do lần cập nhật Excel này (ví dụ dòng chỉ có trên web) thì Hủy và kiểm tra trước. Lần đồng bộ nào cũng được ghi vào Lịch sử sửa.
+
+## Lịch sử sửa đổi
+
+Nút **🕘 Lịch sử sửa** (góc trên, ai đăng nhập cũng thấy): danh sách từ mới đến cũ — ngày giờ (đến giây, giờ máy chủ), email người sửa, thao tác, tóm tắt, và **chi tiết từng ô** (tab, dòng, khách, cột, giá trị trước → sau). Ô chỉ đổi kết quả vì công thức tự tính lại được gom riêng ("ô tự tính lại"). Có ô lọc (tên khách, MAWB, người sửa…) và **Xuất CSV**.
+
+Lịch sử được ghi **cùng một giao dịch** với dữ liệu nên không có thay đổi nào được lưu mà thiếu dòng lịch sử; thao tác hoàn tác cũng được ghi. Lịch sử chỉ bắt đầu từ lúc bật tính năng.
 
 ## Dùng hàng ngày (admin)
 

@@ -1,0 +1,10 @@
+# DU LIEU CONG NO KHONG BAO GIO DUOC COMMIT
+*seed*.json
+*SEED*.json
+*backup*.json
+*.xlsx
+*.xls
+preview*.html
+CONG_NO*
+node_modules/
+.DS_Store

@@ -1,0 +1,37 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Dang nhap Google + email da xac thuc
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function me() { return request.auth.token.email.lower(); }
+
+    // Admin duy nhat: thay ADMIN_EMAIL bang email Google cua admin (chu thuong).
+    function isAdmin() { return signedIn() && me() == 'ADMIN_EMAIL'; }
+
+    // Nguoi xem: email nam trong danh sach viewers/{email} do admin quan ly.
+    function isViewer() {
+      return signedIn() && exists(/databases/$(database)/documents/viewers/$(me()));
+    }
+
+    // Du lieu cong no: admin va nguoi xem doc duoc; CHI admin ghi duoc.
+    match /sheets/{id} {
+      allow read: if isAdmin() || isViewer();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['data', 'rev', 'updatedAt', 'updatedBy'])
+        && request.resource.data.data is string
+        && request.resource.data.data.size() < 900000
+        && request.resource.data.rev is int;
+      allow delete: if false;
+    }
+
+    // Danh sach nguoi xem: chi admin doc/ghi.
+    match /viewers/{email} {
+      allow read, write: if isAdmin();
+    }
+
+    // Moi duong dan khac: tu choi (mac dinh).
+  }
+}

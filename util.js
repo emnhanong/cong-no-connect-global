@@ -33,6 +33,11 @@
       return String(r);
     }
     if (U.isDateNf(nf)) return U.fmtDate(v);
+    if (nf.indexOf('%') >= 0) {                                   // vd 0% / 0.0%: hien so x100 kem dau %
+      const pm = /0(?:\.(0+))?/.exec(nf); const pd = pm && pm[1] ? pm[1].length : 0;
+      const ps = (Math.abs(v) * 100).toFixed(pd);
+      return (v < 0 && Number(ps) !== 0 ? '-' : '') + ps + '%';
+    }
     const m = /0(?:\.(0+))?/.exec(nf);
     const dec = m && m[1] ? m[1].length : 0;
     let s = Math.abs(v).toFixed(dec);
@@ -59,6 +64,10 @@
     }
     if (cur.numeric || cur.date) {
       let s = t.replace(/\s/g, '');
+      if (cur.pct) {                                               // o dinh dang %: '20%' / '20' -> 0.2 ; '0.2' -> 0.2
+        const pm = /^(-?\d*\.?\d+)%?$/.exec(s.replace(/,/g, '.'));
+        if (pm) { const n = parseFloat(pm[1]); return { v: /%$/.test(s) || Math.abs(n) > 1 ? n / 100 : n }; }
+      }
       if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');   // 1.234.567
       s = s.replace(/,/g, '');
       if (/^-?\d*\.?\d+$/.test(s)) return { v: parseFloat(s) };

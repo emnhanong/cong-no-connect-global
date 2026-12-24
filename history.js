@@ -195,7 +195,7 @@
     return res;
   }
 
-  const TABNAME = { phai_thu: 'PHẢI THU', phai_tra: 'PHẢI TRẢ', tong_hop: 'TỔNG HỢP', lich_su: 'LỊCH SỬ THANH TOÁN' };
+  const TABNAME = { phai_thu: 'PHẢI THU', phai_tra: 'PHẢI TRẢ', tong_hop: 'TỔNG HỢP', lich_su: 'LỊCH SỬ THANH TOÁN', chi_phi: 'Chi phí doanh nghiệp' };
 
   /* Dung 1 ban ghi lich su.
      before / after: {sheetId: JSONstring}. ids: cac tab thuc su duoc luu. Tra ve null neu khong co gi doi. */

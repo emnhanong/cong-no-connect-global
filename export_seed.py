@@ -20,6 +20,7 @@ SHEET_IDS = {
     "PHẢI TRẢ": "phai_tra",
     "TỔNG HỢP": "tong_hop",
     "LỊCH SỬ THANH TOÁN": "lich_su",
+    "Chi phí doanh nghiệp": "chi_phi",
 }
 
 
@@ -134,12 +135,17 @@ def export(path, out):
                 if st:
                     cell["s"] = style_idx[key]
                 if isinstance(val, str) and val.startswith("="):
-                    cell["f"] = val
                     cv = wv[c.coordinate].value
                     if isinstance(cv, (datetime, date)):
                         cv = to_excel(cv)
-                    if cv is not None:
-                        cell["v"] = cv
+                    if "!" in val:
+                        # cong thuc tham chieu TAB KHAC (vd SUMIF ... 'TỔNG HỢP'!...): web chua tinh duoc -> chi xuat GIA TRI da tinh
+                        if cv is not None:
+                            cell["v"] = cv
+                    else:
+                        cell["f"] = val
+                        if cv is not None:
+                            cell["v"] = cv
                 elif isinstance(val, (datetime, date)):
                     cell["v"] = to_excel(val)
                 elif isinstance(val, bool):

@@ -8,7 +8,8 @@
     { id: 'phai_thu', name: 'PHẢI THU', color: '#1F4E79' },
     { id: 'phai_tra', name: 'PHẢI TRẢ', color: '#C55A11' },
     { id: 'tong_hop', name: 'TỔNG HỢP', color: '#548235' },
-    { id: 'lich_su', name: 'LỊCH SỬ THANH TOÁN', color: '#7F6000' }
+    { id: 'lich_su', name: 'LỊCH SỬ THANH TOÁN', color: '#7F6000' },
+    { id: 'chi_phi', name: 'Chi phí doanh nghiệp', color: '#7030A0', optional: true }   // tab thu 5: loi lai theo thang (cong thuc tham chieu TONG HOP da duoc quy ra gia tri khi xuat seed)
   ];
   const S = { store: null, user: null, role: null, book: null, revs: {}, persisted: {}, meta: {}, active: 'phai_thu', edit: false, undo: [], grid: null, busy: 0, chain: Promise.resolve(), unsub: null, hitIdx: -1, built: false };
 
@@ -96,10 +97,11 @@
   function onData(map) {
     const have = TABS.filter((t) => map[t.id]);
     if (!have.length) { S.book = null; renderEmpty(); return; }
-    let changed = false;
+    let changed = false, newTab = false;
     if (!S.book) { S.book = new M.Book(); changed = true; }
     for (const t of have) {
       const d = map[t.id];
+      if (!S.book.sheets[t.id]) newTab = true;
       if (S.book.sheets[t.id] && (S.revs[t.id] || 0) >= d.rev) continue;
       if (S.busy && S.book.sheets[t.id]) continue;          // dang luu: ban ghi vong ve se co cung rev
       try { const sh = new M.Sheet(JSON.parse(d.json)); S.book.sheets[t.id] = sh; S.revs[t.id] = d.rev; S.persisted[t.id] = JSON.stringify(sh.d); changed = true; } catch (e) { toast('Dữ liệu tab ' + t.name + ' bị lỗi định dạng', 'err'); }
@@ -108,7 +110,7 @@
     S.meta = last ? { at: last.updatedAt, by: last.updatedBy } : {};
     renderMeta();
     if (!changed) return;
-    if (!S.built) buildApp(); else { if (S.grid && S.grid.editing) S.grid.cancel(); renderGrid(true); }
+    if (!S.built) buildApp(); else { if (S.grid && S.grid.editing) S.grid.cancel(); if (newTab) renderTabs(); renderGrid(true); }
   }
   function renderEmpty() {
     S.built = false; const host = $('host'); host.innerHTML = '';
@@ -320,11 +322,11 @@
         try {
           const seed = JSON.parse(await f.text());
           if (!seed || !seed.sheets) throw new Error('File không đúng định dạng');
-          const need = TABS.map((t) => t.id).filter((id) => !seed.sheets[id]);
+          const need = TABS.filter((t) => !t.optional).map((t) => t.id).filter((id) => !seed.sheets[id]);
           if (need.length) throw new Error('Thiếu tab: ' + need.join(', '));
           const bk = M.Book.fromSeed(seed);
-          const after = {}; for (const t of TABS) after[t.id] = JSON.stringify(bk.sheets[t.id].d);
-          const ids = TABS.map((t) => t.id).filter((id) => S.persisted[id] !== after[id]);
+          const after = {}; for (const t of TABS) if (bk.sheets[t.id]) after[t.id] = JSON.stringify(bk.sheets[t.id].d);
+          const ids = TABS.map((t) => t.id).filter((id) => after[id] !== undefined && S.persisted[id] !== after[id]);
           const entry = ids.length ? HX.makeEntry({ ids, before: S.persisted, after, label: 'Đồng bộ từ file Excel (' + f.name + ')' }) : null;
           previewImport(bk, after, ids, entry);
         } catch (e) { toast('Đọc file thất bại: ' + (e.message || e.code), 'err'); }

@@ -35,7 +35,7 @@
       const cell = this.ensure(ref);
       const st = this.styleObj(ref);
       const nf = st && st.nf;
-      const cur = { numeric: typeof cell.v === 'number' || (!!nf && !U.isDateNf(nf)), date: U.isDateNf(nf) };
+      const cur = { numeric: typeof cell.v === 'number' || (!!nf && !U.isDateNf(nf)), date: U.isDateNf(nf), pct: !!nf && nf.indexOf('%') >= 0 };
       const p = U.parseInput(text, cur);
       if (p.f !== undefined) {
         const err = F.check(p.f);

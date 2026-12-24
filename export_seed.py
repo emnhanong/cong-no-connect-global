@@ -8,6 +8,7 @@ LUU Y: file seed chua toan bo so lieu cong no, STK ngan hang... KHONG commit len
 Admin nhap file nay vao web (nut "Nhap du lieu") de nap len Firestore.
 """
 import json
+import re
 import sys
 from datetime import datetime, date
 
@@ -22,6 +23,18 @@ SHEET_IDS = {
     "LỊCH SỬ THANH TOÁN": "lich_su",
     "Chi phí doanh nghiệp": "chi_phi",
 }
+
+# Lich su thanh toan: tab tom tat "LỊCH SỬ THANH TOÁN" (id lich_su) + moi thang 1 tab "LS T12-2026" (id ls_202612)
+MONTH_RE = re.compile(r"^LS T(\d{1,2})-(\d{4})$")
+
+
+def sheet_id(title):
+    if title in SHEET_IDS:
+        return SHEET_IDS[title]
+    m = MONTH_RE.match(title)
+    if m:
+        return "ls_%s%02d" % (m.group(2), int(m.group(1)))
+    return None
 
 
 def rgb(color):
@@ -100,7 +113,7 @@ def export(path, out):
     styles, style_idx = [], {}
     sheets = {}
     for ws in wb_f.worksheets:
-        sid = SHEET_IDS.get(ws.title)
+        sid = sheet_id(ws.title)
         if not sid:
             print("Bo qua tab:", ws.title)
             continue

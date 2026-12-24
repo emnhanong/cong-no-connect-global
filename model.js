@@ -153,8 +153,13 @@
     // ban sao luu: moi sheet mang theo styles rieng -> nhap lai duoc bang fromSeed
     toBackup() { const s = { version: 1, exportedAt: new Date().toISOString(), source: 'web-backup', sheets: {} }; for (const id of Object.keys(this.sheets)) s.sheets[id] = this.sheets[id].d; return s; }
     static fromData(map) { const b = new Book(); for (const id of Object.keys(map)) b.sheets[id] = new Sheet(map[id]); return b; }
-    snapshot(ids) { const o = {}; for (const id of ids) o[id] = JSON.stringify(this.sheets[id].d); return o; }
-    restore(snap) { for (const id of Object.keys(snap)) this.sheets[id] = new Sheet(JSON.parse(snap[id])); }
+    snapshot(ids) { const o = {}; for (const id of ids) o[id] = this.sheets[id] ? JSON.stringify(this.sheets[id].d) : null; return o; }   // null = tab chua co luc chup
+    restore(snap) {
+      for (const id of Object.keys(snap)) {
+        if (snap[id] !== null) this.sheets[id] = new Sheet(JSON.parse(snap[id]));
+        else if (this.sheets[id]) { const d = this.sheets[id].d; this.sheets[id] = new Sheet(Object.assign({}, d, { cells: {}, rows: [], merges: [], maxRow: 0 })); }   // tab tao moi bi hoan tac: de trong (Firestore khong xoa duoc tab)
+      }
+    }
   }
   M.Book = Book;
 
@@ -224,126 +229,147 @@
     if (isStt(stt)) OPS.shiftStt(sh, row, stt + 1, -1);
   };
 
-  const lastHistoryRow = (sh) => { let last = 3; for (let r = 4; r <= sh.d.maxRow; r++) { if (typeof sh.value('A' + r) === 'number') last = r; else if (r > 4 && last < r - 1) break; } return last; };
-
-  // ===== LICH SU THANH TOAN: bo cuc Quy -> Thang, tach Thu (AR) / Chi (AP), tom tat dau tab =====
-  // Dung lai TOAN BO tab tu danh sach giao dich (giong het tools/lich_su_layout.py ben Excel).
-  // Mau dinh dang (style) lay tu chinh sheet (moi loai dong lay 1 dong mau) nen khong phai khai bao lai o day.
-  const LS_NOTE_CPL = 70, LS_COLS = 10, LS_LINE_PX = 20;
-  const lsIsGrouped = (ls) => { for (let r = 1; r <= Math.min(ls.d.maxRow, 40); r++) { const v = ls.value('A' + r); if (typeof v === 'string' && v.indexOf('▌ B.') === 0) return true; } return false; };
-  // doc danh sach giao dich (dong co A = ngay, B = AR/AP)
-  OPS.lichSuRows = (ls) => {
+  // ===== LICH SU THANH TOAN dang TAB =====
+  // Tab tom tat 'lich_su' (ten "LỊCH SỬ THANH TOÁN": Thu - Chi - Rong tung thang) + moi thang 1 tab 'ls_YYYYMM' (ten "LS T12-2026").
+  // Giong het tools/lich_su_layout.py ben Excel. Tab thang duoc dung lai tu danh sach giao dich cua thang do; tab tom tat dung lai tu cac tab thang.
+  // Mau dinh dang (style) lay tu chinh cac tab lich su (moi loai dong lay 1 dong mau) nen khong phai khai bao lai o day.
+  const LS_NOTE_CPL = 70, LS_COLS = 10, LS_LINE_PX = 20, LS_SUM_ROW = 5;
+  const LS_RE = /^ls_(\d{4})(\d{2})$/;
+  const LS_HEAD = ['Ngày TT', 'Loại', 'Đối tác', 'Kỳ', 'Số tiền (VNĐ)', 'Số tiền (USD)', 'Phương thức', 'Ngân hàng', 'Số CT', 'Ghi chú'];
+  OPS.isLsMonthId = (id) => LS_RE.test(id);
+  OPS.lsMonthId = (serial) => { const d = U.serialToDate(serial); return 'ls_' + d.getUTCFullYear() + ('0' + (d.getUTCMonth() + 1)).slice(-2); };
+  OPS.lsMonthName = (id) => { const m = LS_RE.exec(id); return m ? 'LS T' + (+m[2]) + '-' + m[1] : id; };
+  // cac tab thang dang co du lieu, thang moi nhat truoc
+  OPS.lsMonthIds = (book) => Object.keys(book.sheets).filter((id) => LS_RE.test(id) && book.sheets[id].d.maxRow > 0).sort().reverse();
+  // doc danh sach giao dich (dong co A = ngay, B = AR/AP) tu tat ca tab thang (thang cu truoc, giong thu tu doc cua Excel)
+  OPS.lichSuRows = (book) => {
     const out = [];
-    for (let r = 1; r <= ls.d.maxRow; r++) {
-      const a = ls.value('A' + r), t = ls.str('B' + r);
-      if (typeof a !== 'number' || (t !== 'AR' && t !== 'AP')) continue;
-      out.push({ date: a, type: t, partner: ls.value('C' + r), ky: ls.value('D' + r), vnd: ls.value('E' + r), usd: ls.value('F' + r), method: ls.value('G' + r), bank: ls.value('H' + r), doc: ls.value('I' + r), note: ls.value('J' + r) });
+    for (const id of OPS.lsMonthIds(book).slice().reverse()) {
+      const ls = book.sheets[id];
+      for (let r = 1; r <= ls.d.maxRow; r++) {
+        const a = ls.value('A' + r), t = ls.str('B' + r);
+        if (typeof a !== 'number' || (t !== 'AR' && t !== 'AP')) continue;
+        out.push({ date: a, type: t, partner: ls.value('C' + r), ky: ls.value('D' + r), vnd: ls.value('E' + r), usd: ls.value('F' + r), method: ls.value('G' + r), bank: ls.value('H' + r), doc: ls.value('I' + r), note: ls.value('J' + r) });
+      }
     }
     return out;
   };
-  // lay mau dinh dang theo loai dong
-  const lsHarvest = (ls) => {
-    const T = {}; let sec = '';
-    for (let r = 1; r <= ls.d.maxRow; r++) {
-      const A = ls.value('A' + r), s = typeof A === 'string' ? A : '';
-      let k = null;
-      if (r === 1) k = 'title'; else if (r === 2) k = 'sub';
-      else if (s.indexOf('▌') === 0) { k = 'sec'; sec = s.indexOf('A.') >= 0 ? 'A' : 'B'; }
-      else if (sec === 'A') {
-        // bo cuc chi theo THANG (da bo dong quy / nam). Van nhan ra tieu de cu 'Kỳ tổng kết' de doc duoc du lieu truoc khi dong bo
-        if (s === 'Tháng' || s === 'Kỳ tổng kết') k = 'sumhdr'; else if (s.indexOf('Tháng ') === 0) k = 'summ'; else if (!s && !ls.value('B' + r)) k = 'gapA';
-      } else if (sec === 'B') {
-        if (s.indexOf('THÁNG ') === 0) k = 'mband'; else if (s === 'Ngày TT') k = 'head';
+  // lay mau dinh dang theo loai dong tu cac tab (tab dau tien co dong do thang). Luu doi tuong style (id style la rieng tung tab)
+  const lsHarvest = (sheets) => {
+    const T = {};
+    for (const ls of sheets) {
+      for (let r = 1; r <= ls.d.maxRow; r++) {
+        const A = ls.value('A' + r), s = typeof A === 'string' ? A : '';
+        let k = null;
+        if (r === 1) k = 'title'; else if (r === 2) k = 'sub';
+        else if (s.indexOf('▌') === 0) k = 'sec';
+        else if (s === 'Tháng') k = 'sumhdr'; else if (s.indexOf('Tháng ') === 0) k = 'summ';
+        else if (s === 'Ngày TT') k = 'head';
         else if (s.indexOf('▸ THU') === 0) k = 'arsub'; else if (s.indexOf('▸ TRẢ') === 0) k = 'apsub';
-        else if (s.indexOf('Cộng THU') === 0) k = 'artot'; else if (s.indexOf('Cộng CHI') === 0) k = 'aptot'; else if (s.indexOf('THU RÒNG') === 0) k = 'net';
+        else if (s.indexOf('Cộng THU') === 0) k = 'artot'; else if (s.indexOf('Cộng CHI') === 0) k = 'aptot';
         else if (typeof A === 'number') k = ls.str('B' + r) === 'AR' ? 'ar' : 'ap';
-        else if (!s && !ls.value('B' + r)) k = 'gap';
+        else if (!s && A === null && ls.value('B' + r) === null && r > 2) k = 'gapA';        // dong trong ngan cach (Excel to kieu mac dinh)
+        if (!k || T[k]) continue;
+        T[k] = { h: ls.d.rows[r - 1], o: [] };
+        for (let c = 1; c <= LS_COLS; c++) T[k].o.push(ls.styleObj(U.ref(c, r)) || null);
       }
-      if (!k || T[k]) continue;
-      T[k] = { h: ls.d.rows[r - 1], s: [] };
-      for (let c = 1; c <= LS_COLS; c++) { const x = ls.d.cells[U.ref(c, r)]; T[k].s.push(x && x.s !== undefined ? x.s : undefined); }
     }
     return T;
   };
-  // rows: danh sach giao dich {date,type,partner,ky,vnd,usd,method,bank,doc,note}. Tra ve Map(giao dich -> so dong)
-  OPS.rebuildLichSu = (ls, rows, updatedStr) => {
-    const T = lsHarvest(ls);
-    for (const k of ['title', 'sub', 'sec', 'sumhdr', 'summ', 'gapA', 'mband', 'head', 'arsub', 'apsub', 'ar', 'ap', 'artot', 'aptot', 'net', 'gap']) if (!T[k]) throw new Error('LICH SU thieu dong mau "' + k + '"');
-    const a1 = ls.value('A1'); let a2 = ls.str('A2');
-    if (updatedStr) a2 = a2.replace(/Cập nhật:\s*\d{2}\/\d{2}\/\d{4}/, 'Cập nhật: ' + updatedStr);
-
-    const ymOf = (n) => { const d = U.serialToDate(n); return d.getUTCFullYear() * 100 + d.getUTCMonth() + 1; };
-    const months = new Map();
-    rows.forEach((x, i) => { const key = ymOf(x.date); if (!months.has(key)) months.set(key, { AR: [], AP: [] }); months.get(key)[x.type].push({ x, i }); });
-    for (const g of months.values()) for (const t of ['AR', 'AP']) g[t].sort((p, q) => (q.x.date - p.x.date) || (p.i - q.i));
-    const mkeys = [...months.keys()].sort((a, b) => b - a);
-
-    // ---- vi tri dong (giong lich_su_layout.py): chi theo THANG, khong co dong quy / nam
-    let r = 3; const pos = { secA: r++, sumhdr: r++ };
-    const sumpos = {};
-    for (const k of mkeys) sumpos[k] = r++;
-    pos.gapA = r++; pos.secB = r++;
-    const det = {};
-    for (const k of mkeys) {
-      const g = months.get(k), m = {};
-      m.band = r++; m.head = r++; m.ar_sub = r++; m.ar_first = r; r += g.AR.length; m.ar_last = r - 1; m.ar_tot = r++;
-      m.ap_sub = r++; m.ap_first = r; r += g.AP.length; m.ap_last = r - 1; m.ap_tot = r++; m.net = r++; m.gap = r++;
-      det[k] = m;
-    }
-    const maxRow = r - 1;
-
-    // ---- ghi o
-    const cells = {}, heights = new Array(maxRow).fill(LS_LINE_PX), merges = []; const placed = new Map();
-    const begin = (row, kind, h) => {
-      for (let c = 1; c <= LS_COLS; c++) { const sid = T[kind].s[c - 1]; cells[U.ref(c, row)] = sid === undefined ? {} : { s: sid }; }
-      heights[row - 1] = h === undefined ? T[kind].h : h;
+  const lsNeed = (T, kinds) => { for (const k of kinds) if (!T[k]) throw new Error('LICH SU thieu dong mau "' + k + '"'); };
+  // bo ghi o cho 1 tab: begin(row, kind) to mau theo dong mau; val / fml / mg
+  const lsWriter = (sh, T, maxRow) => {
+    const cells = {}, heights = new Array(maxRow).fill(LS_LINE_PX), merges = [];
+    const ids = {};
+    const idsOf = (k) => ids[k] || (ids[k] = T[k].o.map((o) => (o ? sh.styleId(o) : undefined)));
+    return {
+      cells, heights, merges,
+      begin(row, kind, h) { const si = idsOf(kind); for (let c = 1; c <= LS_COLS; c++) cells[U.ref(c, row)] = si[c - 1] === undefined ? {} : { s: si[c - 1] }; heights[row - 1] = h === undefined ? T[kind].h : h; },
+      val(row, c, v) { if (v === null || v === undefined || v === '') return; cells[U.ref(c, row)].v = v; },
+      fml(row, c, f) { cells[U.ref(c, row)].f = f; },
+      mg(row, c1, c2) { merges.push(U.ref(c1, row) + ':' + U.ref(c2, row)); },
+      commit(maxR) { const d = sh.d; d.cells = cells; d.rows = heights; d.merges = merges.sort(); d.maxRow = maxR; sh.recalc(); }
     };
-    const val = (row, c, v) => { if (v === null || v === undefined || v === '') return; cells[U.ref(c, row)].v = v; };
-    const fml = (row, c, f) => { cells[U.ref(c, row)].f = f; };
-    const mg = (row, c1, c2) => merges.push(U.ref(c1, row) + ':' + U.ref(c2, row));
-    const textF = (col, row) => '=IF(' + col + row + '>0,"▲ Thu nhiều hơn chi",IF(' + col + row + '<0,"▼ Chi nhiều hơn thu","= Cân bằng"))';
-    const cnt = (m) => '=COUNTIF(A' + m.ar_sub + ':A' + m.ar_last + ',">0")+COUNTIF(A' + m.ap_sub + ':A' + m.ap_last + ',">0")';
+  };
+  const lsTextF = (col, row) => '=IF(' + col + row + '>0,"▲ Thu nhiều hơn chi",IF(' + col + row + '<0,"▼ Chi nhiều hơn thu","= Cân bằng"))';
+  const lsSumHeader = (w, row) => {
+    w.begin(row, 'sumhdr'); w.mg(row, 1, 4); w.mg(row, 9, 10);
+    [[1, 'Tháng'], [5, 'THU từ khách (AR)'], [6, 'CHI cho supplier (AP)'], [7, 'THU RÒNG\n(Thu − Chi)'], [8, 'Số GD'], [9, 'Dòng tiền']].forEach((p) => w.val(row, p[0], p[1]));
+  };
+  // e / f / h: so (gia tri) hoac chuoi bat dau bang '=' (cong thuc)
+  const lsSumRow = (w, row, label, e, f, h) => {
+    w.begin(row, 'summ'); w.mg(row, 1, 4); w.mg(row, 9, 10); w.val(row, 1, label);
+    [[5, e], [6, f], [8, h]].forEach((p) => { if (typeof p[1] === 'string') w.fml(row, p[0], p[1]); else w.val(row, p[0], p[1]); });
+    w.fml(row, 7, '=E' + row + '-F' + row); w.fml(row, 9, lsTextF('G', row));
+  };
+  const lsSubMonth = (u) => '  Cập nhật: ' + u + '   •   Tính theo NGÀY THANH TOÁN (tiền thực thu/chi), ngày mới nhất ở trên   •   AR: Thu tiền từ khách hàng (nền xanh dương)   •   AP: Thanh toán cho supplier (nền cam)   •   Đã đối chiếu đầy đủ với PHẢI THU/PHẢI TRẢ';
+  const lsSubSummary = (u) => '  Cập nhật: ' + u + '   •   Tính theo NGÀY THANH TOÁN (tiền thực thu/chi)   •   Mỗi tháng một tab «LS T…» ngay bên cạnh, tháng mới nhất ở trước   •   Đã đối chiếu đầy đủ với PHẢI THU/PHẢI TRẢ';
 
-    begin(1, 'title'); val(1, 1, a1); mg(1, 1, LS_COLS);
-    begin(2, 'sub'); val(2, 1, a2); mg(2, 1, LS_COLS);
-    begin(pos.secA, 'sec'); val(pos.secA, 1, '▌ A.  TÓM TẮT THU – CHI THEO THÁNG  (VNĐ, theo ngày thanh toán)'); mg(pos.secA, 1, LS_COLS);
-    begin(pos.sumhdr, 'sumhdr'); mg(pos.sumhdr, 1, 4); mg(pos.sumhdr, 9, 10);
-    [[1, 'Tháng'], [5, 'THU từ khách (AR)'], [6, 'CHI cho supplier (AP)'], [7, 'THU RÒNG\n(Thu − Chi)'], [8, 'Số GD'], [9, 'Dòng tiền']].forEach((p) => val(pos.sumhdr, p[0], p[1]));
-    for (const key of mkeys) {
-      const rr = sumpos[key], m = det[key];
-      begin(rr, 'summ'); mg(rr, 1, 4); mg(rr, 9, 10);
-      val(rr, 1, 'Tháng ' + (key % 100) + '/' + Math.floor(key / 100));
-      fml(rr, 5, '=E' + m.ar_tot); fml(rr, 6, '=E' + m.ap_tot); fml(rr, 8, cnt(m));
-      fml(rr, 7, '=E' + rr + '-F' + rr); fml(rr, 9, textF('G', rr));
+  // Dung lai 1 tab thang (id 'ls_YYYYMM') tu danh sach giao dich CUA THANG DO. Tab chua co thi tao moi (mau lay tu tab thang gan nhat).
+  // Tra ve Map(giao dich -> so dong). updatedStr: 'dd/mm/yyyy'
+  OPS.rebuildLsMonth = (book, id, rows, updatedStr) => {
+    const mm = LS_RE.exec(id); if (!mm) throw new Error('Ten tab thang khong hop le: ' + id);
+    const ml = (+mm[2]) + '/' + mm[1];
+    const srcIds = OPS.lsMonthIds(book);
+    const T = lsHarvest(srcIds.map((i) => book.sheets[i]).concat(book.sheets.lich_su ? [book.sheets.lich_su] : []));
+    lsNeed(T, ['title', 'sub', 'sec', 'sumhdr', 'summ', 'gapA', 'head', 'arsub', 'apsub', 'ar', 'ap', 'artot', 'aptot']);
+    let sh = book.sheets[id];
+    if (!sh) {
+      const tpl = book.sheets[srcIds[0]];
+      if (!tpl) throw new Error('Chua co tab thang mau de tao ' + OPS.lsMonthName(id));
+      sh = new Sheet(JSON.parse(JSON.stringify({ id, name: OPS.lsMonthName(id), maxRow: 0, maxCol: tpl.d.maxCol, cols: tpl.d.cols, rows: [], merges: [], freeze: tpl.d.freeze, cells: {}, styles: tpl.d.styles })));
+      book.sheets[id] = sh;
     }
-    begin(pos.gapA, 'gapA');
-    begin(pos.secB, 'sec'); val(pos.secB, 1, '▌ B.  CHI TIẾT THEO THÁNG  (mới nhất ở trên · THU và CHI tách riêng)'); mg(pos.secB, 1, LS_COLS);
-
-    for (const k of mkeys) {
-      const m = det[k], g = months.get(k), ml = (k % 100) + '/' + Math.floor(k / 100);
-      begin(m.band, 'mband'); val(m.band, 1, 'THÁNG ' + ml); mg(m.band, 1, LS_COLS);
-      begin(m.head, 'head');
-      ['Ngày TT', 'Loại', 'Đối tác', 'Kỳ', 'Số tiền (VNĐ)', 'Số tiền (USD)', 'Phương thức', 'Ngân hàng', 'Số CT', 'Ghi chú'].forEach((t, i) => val(m.head, i + 1, t));
-      for (const t of ['AR', 'AP']) {
-        const sub = t === 'AR' ? m.ar_sub : m.ap_sub, first = t === 'AR' ? m.ar_first : m.ap_first, last = t === 'AR' ? m.ar_last : m.ap_last, tot = t === 'AR' ? m.ar_tot : m.ap_tot;
-        begin(sub, t === 'AR' ? 'arsub' : 'apsub'); val(sub, 1, t === 'AR' ? '▸ THU TỪ KHÁCH HÀNG (AR)' : '▸ TRẢ CHO SUPPLIER (AP)'); mg(sub, 1, LS_COLS);
-        g[t].forEach((p, off) => {
-          const row = first + off, x = p.x; placed.set(x, row);
-          const lines = Math.max(1, Math.min(4, Math.ceil([...String(x.note || '')].length / LS_NOTE_CPL)));
-          begin(row, t === 'AR' ? 'ar' : 'ap', LS_LINE_PX * lines);
-          [x.date, x.type, x.partner, x.ky, x.vnd, x.usd, x.method, x.bank, x.doc, x.note].forEach((v, i) => val(row, i + 1, v));
-        });
-        begin(tot, t === 'AR' ? 'artot' : 'aptot'); mg(tot, 1, 4); mg(tot, 6, 10);
-        val(tot, 1, 'Cộng ' + (t === 'AR' ? 'THU' : 'CHI') + ' tháng ' + ml); fml(tot, 5, '=SUM(E' + sub + ':E' + last + ')');
-      }
-      begin(m.net, 'net'); mg(m.net, 1, 4); mg(m.net, 6, 10);
-      val(m.net, 1, 'THU RÒNG THÁNG ' + ml + '  (Thu − Chi)'); fml(m.net, 5, '=E' + m.ar_tot + '-E' + m.ap_tot); fml(m.net, 6, textF('E', m.net));
-      begin(m.gap, 'gap');
+    const grp = { AR: [], AP: [] };
+    rows.forEach((x, i) => grp[x.type].push({ x, i }));
+    for (const t of ['AR', 'AP']) grp[t].sort((p, q) => (q.x.date - p.x.date) || (p.i - q.i));
+    // ---- vi tri dong (giong lich_su_layout.py)
+    const m = { sec1: 3, sumhdr: 4, summ: LS_SUM_ROW, sec2: 7, head: 8 };
+    let r = 9;
+    m.ar_sub = r++; m.ar_first = r; r += grp.AR.length; m.ar_last = r - 1; m.ar_tot = r++;
+    m.ap_sub = r++; m.ap_first = r; r += grp.AP.length; m.ap_last = r - 1; m.ap_tot = r;
+    const maxRow = r;
+    const w = lsWriter(sh, T, maxRow), placed = new Map();
+    w.begin(1, 'title'); w.val(1, 1, '📋  LỊCH SỬ THANH TOÁN  |  THÁNG ' + ml + '  |  CONNECT GLOBAL COMPANY LIMITED'); w.mg(1, 1, LS_COLS);
+    w.begin(2, 'sub'); w.val(2, 1, lsSubMonth(updatedStr)); w.mg(2, 1, LS_COLS);
+    w.begin(m.sec1, 'sec'); w.val(m.sec1, 1, '▌ TỔNG KẾT THÁNG ' + ml + '  (VNĐ, theo ngày thanh toán)'); w.mg(m.sec1, 1, LS_COLS);
+    lsSumHeader(w, m.sumhdr);
+    w.begin(6, 'gapA');
+    lsSumRow(w, m.summ, 'Tháng ' + ml, '=E' + m.ar_tot, '=E' + m.ap_tot, '=COUNTIF(A' + m.ar_sub + ':A' + m.ar_last + ',">0")+COUNTIF(A' + m.ap_sub + ':A' + m.ap_last + ',">0")');
+    w.begin(m.sec2, 'sec'); w.val(m.sec2, 1, '▌ CHI TIẾT GIAO DỊCH THÁNG ' + ml + '  (mới nhất ở trên · THU và CHI tách riêng)'); w.mg(m.sec2, 1, LS_COLS);
+    w.begin(m.head, 'head'); LS_HEAD.forEach((t, i) => w.val(m.head, i + 1, t));
+    for (const t of ['AR', 'AP']) {
+      const sub = t === 'AR' ? m.ar_sub : m.ap_sub, first = t === 'AR' ? m.ar_first : m.ap_first, last = t === 'AR' ? m.ar_last : m.ap_last, tot = t === 'AR' ? m.ar_tot : m.ap_tot;
+      w.begin(sub, t === 'AR' ? 'arsub' : 'apsub'); w.val(sub, 1, t === 'AR' ? '▸ THU TỪ KHÁCH HÀNG (AR)' : '▸ TRẢ CHO SUPPLIER (AP)'); w.mg(sub, 1, LS_COLS);
+      grp[t].forEach((p, off) => {
+        const row = first + off, x = p.x; placed.set(x, row);
+        const lines = Math.max(1, Math.min(4, Math.ceil([...String(x.note || '')].length / LS_NOTE_CPL)));
+        w.begin(row, t === 'AR' ? 'ar' : 'ap', LS_LINE_PX * lines);
+        [x.date, x.type, x.partner, x.ky, x.vnd, x.usd, x.method, x.bank, x.doc, x.note].forEach((v, i) => w.val(row, i + 1, v));
+      });
+      w.begin(tot, t === 'AR' ? 'artot' : 'aptot'); w.mg(tot, 1, 4); w.mg(tot, 6, 10);
+      w.val(tot, 1, 'Cộng ' + (t === 'AR' ? 'THU' : 'CHI') + ' tháng ' + ml); w.fml(tot, 5, '=SUM(E' + sub + ':E' + last + ')');
     }
-    const d = ls.d;
-    d.cells = cells; d.rows = heights; d.merges = merges.sort(); d.maxRow = maxRow;
-    ls.recalc();
+    w.commit(maxRow);
     return placed;
+  };
+
+  // Dung lai tab tom tat 'lich_su' tu cac tab thang (E/F/H = gia tri doc tu tab thang; web khong tinh duoc cong thuc lien tab)
+  OPS.rebuildLsSummary = (book, updatedStr) => {
+    const ls = book.sheets.lich_su; if (!ls) throw new Error('Thieu tab LỊCH SỬ THANH TOÁN');
+    const ids = OPS.lsMonthIds(book);
+    const T = lsHarvest(ids.map((i) => book.sheets[i]).concat([ls]));
+    lsNeed(T, ['title', 'sub', 'sec', 'sumhdr', 'summ', 'gapA']);
+    const maxRow = 5 + ids.length + 1;
+    const w = lsWriter(ls, T, maxRow);
+    w.begin(1, 'title'); w.val(1, 1, '📋  LỊCH SỬ THANH TOÁN  |  CONNECT GLOBAL COMPANY LIMITED'); w.mg(1, 1, LS_COLS);
+    w.begin(2, 'sub'); w.val(2, 1, lsSubSummary(updatedStr)); w.mg(2, 1, LS_COLS);
+    w.begin(3, 'sec'); w.val(3, 1, '▌ TÓM TẮT THU – CHI THEO THÁNG  (VNĐ, theo ngày thanh toán)'); w.mg(3, 1, LS_COLS);
+    lsSumHeader(w, 4);
+    ids.forEach((id, i) => { const mm = LS_RE.exec(id), sh = book.sheets[id]; lsSumRow(w, 5 + i, 'Tháng ' + (+mm[2]) + '/' + mm[1], sh.num('E' + LS_SUM_ROW), sh.num('F' + LS_SUM_ROW), sh.num('H' + LS_SUM_ROW)); });
+    w.begin(maxRow - 1, 'gapA');
+    w.begin(maxRow, 'sec'); w.val(maxRow, 1, '▌ CHI TIẾT TỪNG THÁNG: xem các tab «LS T…» bên cạnh (mỗi tháng một tab · THU và CHI tách riêng)'); w.mg(maxRow, 1, LS_COLS);
+    w.commit(maxRow);
   };
 
   // Danh dau thanh toan: cap nhat PHAI THU/PHAI TRA + TONG HOP + LICH SU THANH TOAN
@@ -351,6 +377,7 @@
   OPS.markPaid = (book, o) => {
     const sh = book.sheets[o.sheetId], th = book.sheets.tong_hop, ls = book.sheets.lich_su;
     if (!sh || !th || !ls) throw new Error('Thieu du lieu cac tab can thiet');
+    if (!OPS.lsMonthIds(book).length) throw new Error('Tab LỊCH SỬ chưa theo dạng tab từng tháng — hãy bấm "Đồng bộ từ Excel" với file Excel mới nhất trước.');
     const isAR = o.sheetId === 'phai_thu', r = o.row;
     if (!isDataRow(sh, r)) throw new Error('Dong ' + r + ' khong phai dong cong no');
     const partner = sh.str('B' + r);
@@ -389,36 +416,16 @@
       }
     }
 
-    // 3) LICH SU THANH TOAN
+    // 3) LICH SU THANH TOAN: them giao dich vao TAB THANG tuong ung (thang moi tu duoc tao tab moi), roi dung lai tab tom tat
     const loai = isAR ? 'AR' : 'AP';
     const note = o.note || (partner + (full ? ' thanh toán đủ ' : ' thanh toán một phần ') + kyLabel);
-    let nr;
-    if (lsIsGrouped(ls)) {
-      // bo cuc Quy -> Thang: them giao dich roi dung lai ca tab (khoi thang moi tu duoc tao neu chua co)
-      const rows = OPS.lichSuRows(ls);
-      const nrow = { date: o.date, type: loai, partner, ky: kyLabel, vnd: amt, usd: full && sh.num('F' + r) ? sh.num('F' + r) : null, method: o.method || 'Chuyển khoản', bank: o.bank || null, doc: o.doc || null, note };
-      rows.push(nrow);
-      nr = OPS.rebuildLichSu(ls, rows, U.fmtDate(U.todaySerial())).get(nrow);
-    } else {
-      // bo cuc cu (danh sach phang theo ngay): chen dung thu tu ngay, to mau theo AR/AP
-      const last = lastHistoryRow(ls);
-      let at = last + 1;
-      for (let q = 4; q <= last; q++) { const dv = ls.value('A' + q); if (typeof dv === 'number' && dv > o.date) { at = q; break; } }
-      let tpl = null; for (let q = last; q >= 4; q--) if (ls.str('B' + q) === loai) { tpl = q; break; }
-      if (!tpl) tpl = last;
-      ls.insertRow(at, { cloneFrom: tpl, extendEnd: at === last + 1 });
-      nr = at;
-      ls.setValue('A' + nr, o.date); ls.setValue('B' + nr, loai); ls.setValue('C' + nr, partner); ls.setValue('D' + nr, kyLabel);
-      ls.setValue('E' + nr, amt);
-      if (full && sh.num('F' + r)) ls.setValue('F' + nr, sh.num('F' + r));
-      ls.setValue('G' + nr, o.method || 'Chuyển khoản');
-      if (o.bank) ls.setValue('H' + nr, o.bank);
-      if (o.doc) ls.setValue('I' + nr, o.doc);
-      ls.setValue('J' + nr, note);
-      const a2 = ls.str('A2');
-      if (a2) ls.setValue('A2', a2.replace(/Cập nhật:\s*\d{2}\/\d{2}\/\d{4}/, 'Cập nhật: ' + U.fmtDate(U.todaySerial())));
-      ls.recalc();
-    }
-    return { full, tongHopRow: thRow, lichSuRow: nr, changed: ['lich_su', o.sheetId].concat(full && thRow ? ['tong_hop'] : []) };
+    const lsId = OPS.lsMonthId(o.date);
+    const nrow = { date: o.date, type: loai, partner, ky: kyLabel, vnd: amt, usd: full && sh.num('F' + r) ? sh.num('F' + r) : null, method: o.method || 'Chuyển khoản', bank: o.bank || null, doc: o.doc || null, note };
+    const monthRows = OPS.lichSuRows(book).filter((x) => OPS.lsMonthId(x.date) === lsId);
+    monthRows.push(nrow);
+    const upd = U.fmtDate(U.todaySerial());
+    const nr = OPS.rebuildLsMonth(book, lsId, monthRows, upd).get(nrow);
+    OPS.rebuildLsSummary(book, upd);
+    return { full, tongHopRow: thRow, lichSuId: lsId, lichSuRow: nr, changed: ['lich_su', lsId, o.sheetId].concat(full && thRow ? ['tong_hop'] : []) };
   };
 })(globalThis);

@@ -117,7 +117,7 @@
     for (const ref of Object.keys(d.cells)) {
       const p = U.parseRef(ref); if (p.r > 12) continue;
       const v = d.cells[ref].v;
-      if (p.c === 1 && typeof v === 'string' && /^(STT|Ngày TT)$/i.test(v.trim())) found = p.r;
+      if (p.c === 1 && typeof v === 'string' && /^(STT|Ngày TT|Tháng)$/i.test(v.trim())) found = p.r;
     }
     if (found) for (let c = 1; c <= d.maxCol; c++) { const x = d.cells[U.ref(c, found)]; if (x && x.v !== undefined) hdr[c] = String(x.v).replace(/\s+/g, ' ').trim(); }
     return hdr;
@@ -197,6 +197,8 @@
   }
 
   const TABNAME = { phai_thu: 'PHẢI THU', phai_tra: 'PHẢI TRẢ', tong_hop: 'TỔNG HỢP', lich_su: 'LỊCH SỬ THANH TOÁN', chi_phi: 'Chi phí doanh nghiệp' };
+  // ten tab theo id (tab thang cua Lich su: ls_202612 -> 'LS T12-2026')
+  const tabName = (id) => { if (TABNAME[id]) return TABNAME[id]; const m = /^ls_(\d{4})(\d{2})$/.exec(id); return m ? 'LS T' + (+m[2]) + '-' + m[1] : id; };
 
   /* Dung 1 ban ghi lich su.
      before / after: {sheetId: JSONstring}. ids: cac tab thuc su duoc luu. Tra ve null neu khong co gi doi. */
@@ -206,7 +208,7 @@
       const a = o.before[sid], b = o.after[sid];
       if (a === b) continue;
       differ = true;
-      const r = a ? diffSheet(sid, (o.names && o.names[sid]) || TABNAME[sid] || sid, a, b)
+      const r = a ? diffSheet(sid, (o.names && o.names[sid]) || tabName(sid), a, b)
         : { items: [], nDirect: 0, nDerived: 0, nAdd: rowsOf(JSON.parse(b)).filter((x) => x.hasContent).length, nDel: 0, nFmt: 0, nStt: 0 };   // tab moi hoan toan (nhap lan dau): chi dem so dong
       tabs.push(sid);
       nDirect += r.nDirect; nDerived += r.nDerived; nAdd += r.nAdd; nDel += r.nDel; nFmt += r.nFmt; nStt += r.nStt;
@@ -237,10 +239,10 @@
 
   const cut = (s, n) => { s = s === '' || s === undefined || s === null ? '(trống)' : String(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
   function oneLine(it) {
-    const where = (TABNAME[it.t] || it.t) + (it.l ? ' · ' + it.l : '') + ' · dòng ' + it.r;
+    const where = tabName(it.t) + (it.l ? ' · ' + it.l : '') + ' · dòng ' + it.r;
     if (it.k === 'cell') return where + ' · ' + (it.h || it.c + it.r) + ': ' + cut(it.o, 70) + ' → ' + cut(it.n, 70);
-    if (it.k === 'add') return 'Thêm dòng ' + it.r + ' — ' + (TABNAME[it.t] || it.t) + (it.l ? ' · ' + it.l : '');
-    if (it.k === 'del') return 'Xóa dòng — ' + (TABNAME[it.t] || it.t) + (it.l ? ' · ' + it.l : '');
+    if (it.k === 'add') return 'Thêm dòng ' + it.r + ' — ' + tabName(it.t) + (it.l ? ' · ' + it.l : '');
+    if (it.k === 'del') return 'Xóa dòng — ' + tabName(it.t) + (it.l ? ' · ' + it.l : '');
     if (it.k === 'fmt') return 'Đổi màu/định dạng — ' + where;
     return it.v || '';
   }
@@ -254,7 +256,7 @@
     if (r.nAdd) bits.push(r.nAdd + ' dòng thêm');
     if (r.nDel) bits.push(r.nDel + ' dòng xóa');
     if (r.nFmt) bits.push(r.nFmt + ' dòng đổi màu');
-    const tabs = r.tabs.map((t) => TABNAME[t] || t).join(', ');
+    const tabs = r.tabs.map(tabName).join(', ');
     let s = (bits.join(', ') || 'Thay đổi định dạng/cấu trúc') + (tabs ? ' (' + tabs + ')' : '');
     const first = r.items.filter((x) => !x.d && (x.k === 'cell' || x.k === 'add' || x.k === 'del')).slice(0, 2).map(oneLine);
     if (first.length) s += '. Ví dụ: ' + first.join(' ; ');
@@ -266,4 +268,5 @@
   };
   H.parseDetail = function (s) { try { const a = JSON.parse(s); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
   H.TABNAME = TABNAME;
+  H.tabName = tabName;
 })(globalThis);

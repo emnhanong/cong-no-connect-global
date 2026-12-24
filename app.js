@@ -11,18 +11,10 @@
     { id: 'lich_su', name: 'LỊCH SỬ THANH TOÁN', color: '#7F6000' },
     { id: 'chi_phi', name: 'Chi phí doanh nghiệp', color: '#7030A0', optional: true }   // tab thu 5: loi lai theo thang (cong thuc tham chieu TONG HOP da duoc quy ra gia tri khi xuat seed)
   ];
-  // Tab thang cua LICH SU (ls_YYYYMM, ten 'LS T12-2026') sinh ra tu du lieu: nam ngay sau tab LICH SU, thang moi nhat truoc
-  const MONTH_COLOR = '#9C7A00';
-  const isKnownTab = (id) => TABS.some((t) => t.id === id) || OPS.isLsMonthId(id);
-  function tabList() {
-    if (!S.book) return [];
-    const months = OPS.lsMonthIds(S.book).map((id) => ({ id, name: S.book.sheets[id].name || OPS.lsMonthName(id), color: MONTH_COLOR }));
-    const out = [];
-    for (const t of TABS) { if (!S.book.sheets[t.id]) continue; out.push(t); if (t.id === 'lich_su') for (const m of months) out.push(m); }
-    if (!S.book.sheets.lich_su) for (const m of months) out.push(m);
-    return out;
-  }
-  const S = { store: null, user: null, role: null, book: null, revs: {}, persisted: {}, meta: {}, active: 'phai_thu', edit: false, undo: [], grid: null, busy: 0, chain: Promise.resolve(), unsub: null, hitIdx: -1, built: false };
+  const isKnownTab = (id) => TABS.some((t) => t.id === id);
+  const tabList = () => (S.book ? TABS.filter((t) => S.book.sheets[t.id]) : []);
+  // lsView: khoi dang hien cua tab LICH SU ('sum' = tom tat, 'm:202612' = thang 12/2026) — chon bang hang the thang o dau tab
+  const S = { store: null, user: null, role: null, book: null, revs: {}, persisted: {}, meta: {}, active: 'phai_thu', edit: false, undo: [], grid: null, busy: 0, chain: Promise.resolve(), unsub: null, hitIdx: -1, built: false, lsView: 'sum' };
 
   // ------------------------------------------------------------ tien ich DOM
   function h(tag, props) {
@@ -138,7 +130,8 @@
       canEdit: () => S.role === 'admin' && S.edit,
       onSelect: (ref) => { $('cellref').textContent = ref || ''; updateAdminButtons(); },
       onCommit: onCellCommit,
-      onContext: showMenu
+      onContext: showMenu,
+      onGo: (key) => { S.lsView = key; S.hitIdx = -1; S.grid.sel = null; $('cellref').textContent = ''; renderGrid(false); }
     });
     const tl = tabList(); if (!tl.some((t) => t.id === S.active)) S.active = tl[0].id;
     $('zoom').value = loadZoom();
@@ -152,7 +145,15 @@
   }
   function switchTab(id) { if (S.grid && S.grid.editing) S.grid.commit(); S.active = id; S.hitIdx = -1; S.grid.sel = null; $('cellref').textContent = ''; renderTabs(); renderGrid(false); updateAdminButtons(); }
   function cur() { return S.book.sheets[S.active]; }
-  function renderGrid(keep) { S.grid.setQuery($('search').value.trim()); S.grid.sheet = cur(); applyZoom(); S.grid.setSheet(cur(), keep); markHits(false); }
+  // Tab LICH SU: chi hien khoi dang chon (tom tat hoac 1 thang) + hang tieu de/hang the (dong bang). Dang tim kiem thi hien tat ca de tim tren moi thang.
+  function applyLsView() {
+    const g = S.grid; g.rowFilter = null; g.activeGo = null;
+    if (S.active !== 'lich_su') return;
+    const sh = cur(), blocks = OPS.lsBlocks(sh); if (!blocks.length) return;
+    const b = blocks.find((x) => x.key === S.lsView) || blocks[0]; S.lsView = b.key; g.activeGo = b.key;
+    if (!$('search').value.trim()) g.rowFilter = (r) => r >= b.r && r <= b.to;
+  }
+  function renderGrid(keep) { S.grid.setQuery($('search').value.trim()); S.grid.sheet = cur(); applyLsView(); applyZoom(); S.grid.setSheet(cur(), keep); markHits(false); }
   function applyZoom() {
     const v = $('zoom').value; let z = 1;
     if (v === 'fit') { const w = S.grid.contentWidth(); z = w ? Math.max(0.55, Math.min(1.1, (S.grid.scroller.clientWidth - 2) / w)) : 1; }
@@ -285,7 +286,7 @@
     const info = h('div', { class: 'info' }, h('b', { text: sh.str('B' + row) }), ' · ' + (isAR ? 'Phải thu' : 'Phải trả') + ' · Tổng ' + U.vnMoney(total) + 'đ · Đã TT ' + U.vnMoney(paid) + 'đ · ', h('b', { text: 'Còn lại ' + U.vnMoney(remain) + 'đ' }));
     modal('Đánh dấu đã thanh toán — dòng ' + row, h('div', { class: 'form' }, info,
       row2('Ngày thanh toán', f.date), row2('Số tiền (VNĐ)', f.amount), row2('Phương thức', f.method), row2('Ngân hàng', f.bank), row2('Số chứng từ', f.doc), row2('Ghi chú LỊCH SỬ', f.note),
-      h('p', { class: 'hint', text: 'Hệ thống tự cập nhật: dòng công nợ (đã TT, ngày TT, trạng thái, màu), TỔNG HỢP và thêm 1 dòng vào tab tháng tương ứng của LỊCH SỬ (tháng mới tự có tab mới). Số tiền nhỏ hơn "còn lại" = thanh toán một phần.' })), [
+      h('p', { class: 'hint', text: 'Hệ thống tự cập nhật: dòng công nợ (đã TT, ngày TT, trạng thái, màu), TỔNG HỢP và thêm 1 dòng vào khối tháng tương ứng của LỊCH SỬ (tháng mới tự có thẻ tháng mới). Số tiền nhỏ hơn "còn lại" = thanh toán một phần.' })), [
       { text: 'Hủy', onclick: closeModal },
       { text: 'Xác nhận đã thanh toán', cls: 'primary', onclick: () => {
         const d = f.date.value.split('-'); if (d.length !== 3) { toast('Chọn ngày thanh toán', 'err'); return; }
@@ -294,12 +295,14 @@
         if (typeof amt !== 'number' || !(amt > 0)) { toast('Số tiền không hợp lệ', 'err'); return; }
         closeModal();
         let res;
-        pushUndo(['phai_thu', 'phai_tra', 'tong_hop', 'lich_su', OPS.lsMonthId(date)]);
+        pushUndo(['phai_thu', 'phai_tra', 'tong_hop', 'lich_su']);
         try {
           res = OPS.markPaid(S.book, { sheetId: sid, row, date, amount: amt, method: f.method.value, bank: f.bank.value.trim(), doc: f.doc.value.trim(), note: f.note.value.trim() });
         } catch (e) { const u = S.undo.pop(); if (u) S.book.restore(u.snap); toast(e.message, 'err'); renderGrid(true); updateAdminButtons(); return; }
+        S.lsView = res.lichSuView;
         renderTabs(); renderGrid(true); save(res.changed, 'Đánh dấu đã thanh toán — ' + sh.str('B' + row) + (res.full ? '' : ' (một phần)'));
-        toast(res.full ? 'Đã đánh dấu thanh toán đủ. Đã cập nhật TỔNG HỢP và LỊCH SỬ (' + OPS.lsMonthName(res.lichSuId) + ').' : 'Đã ghi nhận thanh toán một phần (' + OPS.lsMonthName(res.lichSuId) + ').');
+        const ml = 'tháng ' + OPS.lsKeyLabel(res.lichSuView);
+        toast(res.full ? 'Đã đánh dấu thanh toán đủ. Đã cập nhật TỔNG HỢP và LỊCH SỬ (' + ml + ').' : 'Đã ghi nhận thanh toán một phần (LỊCH SỬ ' + ml + ').');
       } }]);
   }
 
@@ -336,7 +339,7 @@
           if (need.length) throw new Error('Thiếu tab: ' + need.join(', '));
           const bk = M.Book.fromSeed(seed);
           const after = {}, names = {}; for (const id of Object.keys(bk.sheets)) if (isKnownTab(id)) { after[id] = JSON.stringify(bk.sheets[id].d); names[id] = bk.sheets[id].name; }
-          const order = TABS.map((t) => t.id).concat(Object.keys(after).filter(OPS.isLsMonthId).sort().reverse());
+          const order = TABS.map((t) => t.id);
           const ids = order.filter((id) => after[id] !== undefined && S.persisted[id] !== after[id]);
           const entry = ids.length ? HX.makeEntry({ ids, before: S.persisted, after, names, label: 'Đồng bộ từ file Excel (' + f.name + ')' }) : null;
           previewImport(bk, after, ids, entry);
@@ -373,7 +376,7 @@
   }
 
   // ------------------------------------------------------------ lich su sua doi
-  const tabInfo = (id) => TABS.find((t) => t.id === id) || (OPS.isLsMonthId(id) ? { name: OPS.lsMonthName(id), color: MONTH_COLOR } : { name: id, color: '#667' });
+  const tabInfo = (id) => TABS.find((t) => t.id === id) || { name: id, color: '#667' };
   const dash = (v) => (v === '' || v === undefined || v === null ? h('i', { class: 'nil', text: '(trống)' }) : String(v));
   // bang liet ke cac o thay doi (dung cho lich su va xem truoc dong bo)
   function changeTable(items, opt) {

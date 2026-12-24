@@ -15,6 +15,8 @@
     constructor(host, opt) {
       this.host = host; this.opt = opt || {};
       this.sheet = null; this.sel = null; this.zoom = 1; this.editing = null; this.query = '';
+      this.rowFilter = null;   // (r) => bool: chi ve cac dong thoa (dong bang luon hien) — dung cho the thang cua LICH SU
+      this.activeGo = null;    // ma the dang chon ('sum' | 'm:202612') de to dam o co lien ket '#<ma>'
       this.scroller = document.createElement('div');
       this.scroller.className = 'xl-scroll';
       this.zoomer = document.createElement('div');
@@ -66,6 +68,7 @@
       table.appendChild(cg);
       const q = (this.query || '').toLowerCase();
       for (let r = 1; r <= d.maxRow; r++) {
+        if (this.rowFilter && r > sticky && !this.rowFilter(r)) continue;
         const tr = document.createElement('tr'); tr.style.height = d.rows[r - 1] + 'px';
         for (let c = 1; c <= d.maxCol; c++) {
           const ref = U_.ref(c, r);
@@ -129,6 +132,9 @@
           }
           if (cell && cell.l && U_.isHttpUrl(cell.l)) {
             const a = document.createElement('a'); a.href = cell.l; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = text; inner.appendChild(a);
+          } else if (cell && cell.l && /^#(sum|m:\d{6})$/.test(cell.l)) {                       // the thang: lien ket noi bo
+            const a = document.createElement('a'); a.href = '#'; a.className = 'ilink'; a.dataset.go = cell.l.slice(1); a.textContent = text; inner.appendChild(a);
+            if (this.activeGo && cell.l === '#' + this.activeGo) td.classList.add('chip-on');
           } else inner.textContent = text;
           td.appendChild(inner);
           if (q && text.toLowerCase().indexOf(q) >= 0) td.classList.add('hit');
@@ -160,7 +166,8 @@
 
     _refOf(e) { const td = e.target.closest && e.target.closest('td'); return td && td.dataset ? td.dataset.ref : null; }
     _click(e) {
-      if (e.target.closest('a')) return;
+      const a = e.target.closest('a');
+      if (a) { if (a.dataset && a.dataset.go !== undefined) { e.preventDefault(); if (this.opt.onGo) this.opt.onGo(a.dataset.go); } return; }
       if (e.target.closest('textarea')) return;
       const ref = this._refOf(e); if (ref) this.select(ref);
     }

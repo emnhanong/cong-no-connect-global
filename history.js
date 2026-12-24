@@ -197,8 +197,8 @@
   }
 
   const TABNAME = { phai_thu: 'PHẢI THU', phai_tra: 'PHẢI TRẢ', tong_hop: 'TỔNG HỢP', lich_su: 'LỊCH SỬ THANH TOÁN', chi_phi: 'Chi phí doanh nghiệp' };
-  // ten tab theo id (tab thang cua Lich su: ls_202612 -> 'LS T12-2026')
-  const tabName = (id) => { if (TABNAME[id]) return TABNAME[id]; const m = /^ls_(\d{4})(\d{2})$/.exec(id); return m ? 'LS T' + (+m[2]) + '-' + m[1] : id; };
+  // ten tab theo id
+  const tabName = (id) => TABNAME[id] || id;
 
   /* Dung 1 ban ghi lich su.
      before / after: {sheetId: JSONstring}. ids: cac tab thuc su duoc luu. Tra ve null neu khong co gi doi. */

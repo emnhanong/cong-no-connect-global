@@ -24,16 +24,28 @@ SHEET_IDS = {
     "Chi phí doanh nghiệp": "chi_phi",
 }
 
-# Lich su thanh toan: tab tom tat "LỊCH SỬ THANH TOÁN" (id lich_su) + moi thang 1 tab "LS T12-2026" (id ls_202612)
-MONTH_RE = re.compile(r"^LS T(\d{1,2})-(\d{4})$")
-
-
 def sheet_id(title):
-    if title in SHEET_IDS:
-        return SHEET_IDS[title]
-    m = MONTH_RE.match(title)
-    if m:
-        return "ls_%s%02d" % (m.group(2), int(m.group(1)))
+    return SHEET_IDS.get(title)
+
+
+# Lien ket NOI BO trong file Excel (the thang cua tab LICH SU: location = 'LỊCH SỬ THANH TOÁN'!A14) -> ma dung chung cho web:
+#   '#m:202612' = nhay toi khoi thang 12/2026, '#sum' = khoi tom tat. (web khong dung so dong vi co the doi khi dung lai tab)
+_LOC_RE = re.compile(r"!\$?[A-Z]+\$?(\d+)$")
+_MBAND_RE = re.compile(r"^▌ THÁNG (\d{1,2})/(\d{4})")
+
+
+def internal_link(ws, location):
+    m = _LOC_RE.search(location or "")
+    if not m:
+        return None
+    a = ws.cell(int(m.group(1)), 1).value
+    if not isinstance(a, str):
+        return None
+    mm = _MBAND_RE.match(a)
+    if mm:
+        return "#m:%s%02d" % (mm.group(2), int(mm.group(1)))
+    if a.startswith("▌ TÓM TẮT"):
+        return "#sum"
     return None
 
 
@@ -165,8 +177,13 @@ def export(path, out):
                     cell["v"] = int(val)
                 elif has_val:
                     cell["v"] = val
-                if c.hyperlink is not None and c.hyperlink.target:
-                    cell["l"] = c.hyperlink.target
+                if c.hyperlink is not None:
+                    if c.hyperlink.target:
+                        cell["l"] = c.hyperlink.target
+                    elif c.hyperlink.location:
+                        il = internal_link(ws, c.hyperlink.location)
+                        if il:
+                            cell["l"] = il
                 cells[c.coordinate] = cell
         fr = fc = 0
         if ws.freeze_panes:

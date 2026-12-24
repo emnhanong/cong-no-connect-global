@@ -79,6 +79,9 @@ table.xl td .c { overflow: hidden; text-overflow: clip; white-space: nowrap; }
 table.xl td.wr .c { white-space: pre-wrap; word-break: break-word; }
 table.xl td.stk { position: sticky; z-index: 3; }
 table.xl td a { color: #0563C1; text-decoration: underline; }
+table.xl td a.ilink { color: inherit; text-decoration: underline; display: block; width: 100%; text-align: center; cursor: pointer; }
+table.xl td.chip-on { background: #1F4E79 !important; }
+table.xl td.chip-on a.ilink { color: #fff; }
 table.xl td.err { color: var(--err) !important; }
 body.editing table.xl td { cursor: cell; }
 table.xl td.sel { outline: 2px solid #1a73e8; outline-offset: -2px; z-index: 4; }

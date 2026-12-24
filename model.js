@@ -250,10 +250,10 @@
       if (r === 1) k = 'title'; else if (r === 2) k = 'sub';
       else if (s.indexOf('▌') === 0) { k = 'sec'; sec = s.indexOf('A.') >= 0 ? 'A' : 'B'; }
       else if (sec === 'A') {
-        if (s === 'Kỳ tổng kết') k = 'sumhdr'; else if (s.indexOf('CẢ NĂM') === 0) k = 'sumyear'; else if (s.indexOf('QUÝ ') === 0) k = 'sumq';
-        else if (s.indexOf('Tháng ') === 0) k = 'summ'; else if (!s && !ls.value('B' + r)) k = 'gapA';
+        // bo cuc chi theo THANG (da bo dong quy / nam). Van nhan ra tieu de cu 'Kỳ tổng kết' de doc duoc du lieu truoc khi dong bo
+        if (s === 'Tháng' || s === 'Kỳ tổng kết') k = 'sumhdr'; else if (s.indexOf('Tháng ') === 0) k = 'summ'; else if (!s && !ls.value('B' + r)) k = 'gapA';
       } else if (sec === 'B') {
-        if (s.indexOf('QUÝ ') === 0) k = 'qband'; else if (s.indexOf('THÁNG ') === 0) k = 'mband'; else if (s === 'Ngày TT') k = 'head';
+        if (s.indexOf('THÁNG ') === 0) k = 'mband'; else if (s === 'Ngày TT') k = 'head';
         else if (s.indexOf('▸ THU') === 0) k = 'arsub'; else if (s.indexOf('▸ TRẢ') === 0) k = 'apsub';
         else if (s.indexOf('Cộng THU') === 0) k = 'artot'; else if (s.indexOf('Cộng CHI') === 0) k = 'aptot'; else if (s.indexOf('THU RÒNG') === 0) k = 'net';
         else if (typeof A === 'number') k = ls.str('B' + r) === 'AR' ? 'ar' : 'ap';
@@ -268,7 +268,7 @@
   // rows: danh sach giao dich {date,type,partner,ky,vnd,usd,method,bank,doc,note}. Tra ve Map(giao dich -> so dong)
   OPS.rebuildLichSu = (ls, rows, updatedStr) => {
     const T = lsHarvest(ls);
-    for (const k of ['title', 'sub', 'sec', 'sumhdr', 'sumyear', 'sumq', 'summ', 'gapA', 'qband', 'mband', 'head', 'arsub', 'apsub', 'ar', 'ap', 'artot', 'aptot', 'net', 'gap']) if (!T[k]) throw new Error('LICH SU thieu dong mau "' + k + '"');
+    for (const k of ['title', 'sub', 'sec', 'sumhdr', 'summ', 'gapA', 'mband', 'head', 'arsub', 'apsub', 'ar', 'ap', 'artot', 'aptot', 'net', 'gap']) if (!T[k]) throw new Error('LICH SU thieu dong mau "' + k + '"');
     const a1 = ls.value('A1'); let a2 = ls.str('A2');
     if (updatedStr) a2 = a2.replace(/Cập nhật:\s*\d{2}\/\d{2}\/\d{4}/, 'Cập nhật: ' + updatedStr);
 
@@ -277,30 +277,18 @@
     rows.forEach((x, i) => { const key = ymOf(x.date); if (!months.has(key)) months.set(key, { AR: [], AP: [] }); months.get(key)[x.type].push({ x, i }); });
     for (const g of months.values()) for (const t of ['AR', 'AP']) g[t].sort((p, q) => (q.x.date - p.x.date) || (p.i - q.i));
     const mkeys = [...months.keys()].sort((a, b) => b - a);
-    const qOf = (k) => Math.floor(k / 100) * 10 + Math.floor(((k % 100) - 1) / 3) + 1;      // 20264 = quy 4/2026
-    const quarters = []; for (const k of mkeys) if (quarters.indexOf(qOf(k)) < 0) quarters.push(qOf(k));
-    const years = []; for (const k of mkeys) { const y = Math.floor(k / 100); if (years.indexOf(y) < 0) years.push(y); }
-    const monthsOfQ = (q) => mkeys.filter((k) => qOf(k) === q);
-    const span = (ks) => { const ms = ks.map((k) => k % 100).sort((a, b) => a - b); return ms.length === 1 ? 'T' + ms[0] : 'T' + ms[0] + '–T' + ms[ms.length - 1]; };
 
-    // ---- vi tri dong (giong lich_su_layout.py)
+    // ---- vi tri dong (giong lich_su_layout.py): chi theo THANG, khong co dong quy / nam
     let r = 3; const pos = { secA: r++, sumhdr: r++ };
-    const sumrows = []; const sumpos = {};
-    for (const y of years) {
-      sumrows.push(['year', y]);
-      for (const q of quarters.filter((q) => Math.floor(q / 10) === y)) { sumrows.push(['quarter', q]); for (const k of monthsOfQ(q)) sumrows.push(['month', k]); }
-    }
-    for (const [kind, key] of sumrows) sumpos[kind + key] = r++;
+    const sumpos = {};
+    for (const k of mkeys) sumpos[k] = r++;
     pos.gapA = r++; pos.secB = r++;
     const det = {};
-    for (const q of quarters) {
-      det['q' + q] = r++;
-      for (const k of monthsOfQ(q)) {
-        const g = months.get(k), m = {};
-        m.band = r++; m.head = r++; m.ar_sub = r++; m.ar_first = r; r += g.AR.length; m.ar_last = r - 1; m.ar_tot = r++;
-        m.ap_sub = r++; m.ap_first = r; r += g.AP.length; m.ap_last = r - 1; m.ap_tot = r++; m.net = r++; m.gap = r++;
-        det['m' + k] = m;
-      }
+    for (const k of mkeys) {
+      const g = months.get(k), m = {};
+      m.band = r++; m.head = r++; m.ar_sub = r++; m.ar_first = r; r += g.AR.length; m.ar_last = r - 1; m.ar_tot = r++;
+      m.ap_sub = r++; m.ap_first = r; r += g.AP.length; m.ap_last = r - 1; m.ap_tot = r++; m.net = r++; m.gap = r++;
+      det[k] = m;
     }
     const maxRow = r - 1;
 
@@ -318,54 +306,39 @@
 
     begin(1, 'title'); val(1, 1, a1); mg(1, 1, LS_COLS);
     begin(2, 'sub'); val(2, 1, a2); mg(2, 1, LS_COLS);
-    begin(pos.secA, 'sec'); val(pos.secA, 1, '▌ A.  TÓM TẮT THU – CHI THEO THÁNG, QUÝ, NĂM  (VNĐ, theo ngày thanh toán)'); mg(pos.secA, 1, LS_COLS);
+    begin(pos.secA, 'sec'); val(pos.secA, 1, '▌ A.  TÓM TẮT THU – CHI THEO THÁNG  (VNĐ, theo ngày thanh toán)'); mg(pos.secA, 1, LS_COLS);
     begin(pos.sumhdr, 'sumhdr'); mg(pos.sumhdr, 1, 4); mg(pos.sumhdr, 9, 10);
-    [[1, 'Kỳ tổng kết'], [5, 'THU từ khách (AR)'], [6, 'CHI cho supplier (AP)'], [7, 'THU RÒNG\n(Thu − Chi)'], [8, 'Số GD'], [9, 'Dòng tiền']].forEach((p) => val(pos.sumhdr, p[0], p[1]));
-    for (const [kind, key] of sumrows) {
-      const rr = sumpos[kind + key];
-      begin(rr, kind === 'month' ? 'summ' : kind === 'quarter' ? 'sumq' : 'sumyear'); mg(rr, 1, 4); mg(rr, 9, 10);
-      if (kind === 'month') {
-        const m = det['m' + key];
-        val(rr, 1, 'Tháng ' + (key % 100) + '/' + Math.floor(key / 100));
-        fml(rr, 5, '=E' + m.ar_tot); fml(rr, 6, '=E' + m.ap_tot); fml(rr, 8, cnt(m));
-      } else if (kind === 'quarter') {
-        const ks = monthsOfQ(key), f = sumpos['month' + ks[0]], l = sumpos['month' + ks[ks.length - 1]];
-        val(rr, 1, 'QUÝ ' + (key % 10) + '/' + Math.floor(key / 10) + ' (' + span(ks) + ')');
-        [[5, 'E'], [6, 'F'], [8, 'H']].forEach((p) => fml(rr, p[0], '=SUM(' + p[1] + f + ':' + p[1] + l + ')'));
-      } else {
-        const qs = quarters.filter((q) => Math.floor(q / 10) === key);
-        val(rr, 1, 'CẢ NĂM ' + key + ' (' + span(mkeys.filter((k) => Math.floor(k / 100) === key)) + ')');
-        [[5, 'E'], [6, 'F'], [8, 'H']].forEach((p) => fml(rr, p[0], '=' + qs.map((q) => p[1] + sumpos['quarter' + q]).join('+')));
-      }
+    [[1, 'Tháng'], [5, 'THU từ khách (AR)'], [6, 'CHI cho supplier (AP)'], [7, 'THU RÒNG\n(Thu − Chi)'], [8, 'Số GD'], [9, 'Dòng tiền']].forEach((p) => val(pos.sumhdr, p[0], p[1]));
+    for (const key of mkeys) {
+      const rr = sumpos[key], m = det[key];
+      begin(rr, 'summ'); mg(rr, 1, 4); mg(rr, 9, 10);
+      val(rr, 1, 'Tháng ' + (key % 100) + '/' + Math.floor(key / 100));
+      fml(rr, 5, '=E' + m.ar_tot); fml(rr, 6, '=E' + m.ap_tot); fml(rr, 8, cnt(m));
       fml(rr, 7, '=E' + rr + '-F' + rr); fml(rr, 9, textF('G', rr));
     }
     begin(pos.gapA, 'gapA');
-    begin(pos.secB, 'sec'); val(pos.secB, 1, '▌ B.  CHI TIẾT THEO QUÝ → THÁNG  (mới nhất ở trên · THU và CHI tách riêng)'); mg(pos.secB, 1, LS_COLS);
+    begin(pos.secB, 'sec'); val(pos.secB, 1, '▌ B.  CHI TIẾT THEO THÁNG  (mới nhất ở trên · THU và CHI tách riêng)'); mg(pos.secB, 1, LS_COLS);
 
-    for (const q of quarters) {
-      const rq = det['q' + q];
-      begin(rq, 'qband'); val(rq, 1, 'QUÝ ' + (q % 10) + '/' + Math.floor(q / 10) + '  (' + span(monthsOfQ(q)) + ')'); mg(rq, 1, LS_COLS);
-      for (const k of monthsOfQ(q)) {
-        const m = det['m' + k], g = months.get(k), ml = (k % 100) + '/' + Math.floor(k / 100);
-        begin(m.band, 'mband'); val(m.band, 1, 'THÁNG ' + ml); mg(m.band, 1, LS_COLS);
-        begin(m.head, 'head');
-        ['Ngày TT', 'Loại', 'Đối tác', 'Kỳ', 'Số tiền (VNĐ)', 'Số tiền (USD)', 'Phương thức', 'Ngân hàng', 'Số CT', 'Ghi chú'].forEach((t, i) => val(m.head, i + 1, t));
-        for (const t of ['AR', 'AP']) {
-          const sub = t === 'AR' ? m.ar_sub : m.ap_sub, first = t === 'AR' ? m.ar_first : m.ap_first, last = t === 'AR' ? m.ar_last : m.ap_last, tot = t === 'AR' ? m.ar_tot : m.ap_tot;
-          begin(sub, t === 'AR' ? 'arsub' : 'apsub'); val(sub, 1, t === 'AR' ? '▸ THU TỪ KHÁCH HÀNG (AR)' : '▸ TRẢ CHO SUPPLIER (AP)'); mg(sub, 1, LS_COLS);
-          g[t].forEach((p, off) => {
-            const row = first + off, x = p.x; placed.set(x, row);
-            const lines = Math.max(1, Math.min(4, Math.ceil([...String(x.note || '')].length / LS_NOTE_CPL)));
-            begin(row, t === 'AR' ? 'ar' : 'ap', LS_LINE_PX * lines);
-            [x.date, x.type, x.partner, x.ky, x.vnd, x.usd, x.method, x.bank, x.doc, x.note].forEach((v, i) => val(row, i + 1, v));
-          });
-          begin(tot, t === 'AR' ? 'artot' : 'aptot'); mg(tot, 1, 4); mg(tot, 6, 10);
-          val(tot, 1, 'Cộng ' + (t === 'AR' ? 'THU' : 'CHI') + ' tháng ' + ml); fml(tot, 5, '=SUM(E' + sub + ':E' + last + ')');
-        }
-        begin(m.net, 'net'); mg(m.net, 1, 4); mg(m.net, 6, 10);
-        val(m.net, 1, 'THU RÒNG THÁNG ' + ml + '  (Thu − Chi)'); fml(m.net, 5, '=E' + m.ar_tot + '-E' + m.ap_tot); fml(m.net, 6, textF('E', m.net));
-        begin(m.gap, 'gap');
+    for (const k of mkeys) {
+      const m = det[k], g = months.get(k), ml = (k % 100) + '/' + Math.floor(k / 100);
+      begin(m.band, 'mband'); val(m.band, 1, 'THÁNG ' + ml); mg(m.band, 1, LS_COLS);
+      begin(m.head, 'head');
+      ['Ngày TT', 'Loại', 'Đối tác', 'Kỳ', 'Số tiền (VNĐ)', 'Số tiền (USD)', 'Phương thức', 'Ngân hàng', 'Số CT', 'Ghi chú'].forEach((t, i) => val(m.head, i + 1, t));
+      for (const t of ['AR', 'AP']) {
+        const sub = t === 'AR' ? m.ar_sub : m.ap_sub, first = t === 'AR' ? m.ar_first : m.ap_first, last = t === 'AR' ? m.ar_last : m.ap_last, tot = t === 'AR' ? m.ar_tot : m.ap_tot;
+        begin(sub, t === 'AR' ? 'arsub' : 'apsub'); val(sub, 1, t === 'AR' ? '▸ THU TỪ KHÁCH HÀNG (AR)' : '▸ TRẢ CHO SUPPLIER (AP)'); mg(sub, 1, LS_COLS);
+        g[t].forEach((p, off) => {
+          const row = first + off, x = p.x; placed.set(x, row);
+          const lines = Math.max(1, Math.min(4, Math.ceil([...String(x.note || '')].length / LS_NOTE_CPL)));
+          begin(row, t === 'AR' ? 'ar' : 'ap', LS_LINE_PX * lines);
+          [x.date, x.type, x.partner, x.ky, x.vnd, x.usd, x.method, x.bank, x.doc, x.note].forEach((v, i) => val(row, i + 1, v));
+        });
+        begin(tot, t === 'AR' ? 'artot' : 'aptot'); mg(tot, 1, 4); mg(tot, 6, 10);
+        val(tot, 1, 'Cộng ' + (t === 'AR' ? 'THU' : 'CHI') + ' tháng ' + ml); fml(tot, 5, '=SUM(E' + sub + ':E' + last + ')');
       }
+      begin(m.net, 'net'); mg(m.net, 1, 4); mg(m.net, 6, 10);
+      val(m.net, 1, 'THU RÒNG THÁNG ' + ml + '  (Thu − Chi)'); fml(m.net, 5, '=E' + m.ar_tot + '-E' + m.ap_tot); fml(m.net, 6, textF('E', m.net));
+      begin(m.gap, 'gap');
     }
     const d = ls.d;
     d.cells = cells; d.rows = heights; d.merges = merges.sort(); d.maxRow = maxRow;

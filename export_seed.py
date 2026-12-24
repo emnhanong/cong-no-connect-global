@@ -30,15 +30,20 @@ def sheet_id(title):
 
 # Lien ket NOI BO trong file Excel (the thang cua tab LICH SU: location = 'LỊCH SỬ THANH TOÁN'!A14) -> ma dung chung cho web:
 #   '#m:202612' = nhay toi khoi thang 12/2026, '#sum' = khoi tom tat. (web khong dung so dong vi co the doi khi dung lai tab)
+#   Tab PHẢI THU / PHẢI TRẢ / TỔNG HỢP: the thang tro toi dong tieu de ky "▌  KỲ 1 — 01–15 / 12 / 2026" -> '#m:202612'; the TẤT CẢ tro toi A1 -> '#all'
 _LOC_RE = re.compile(r"!\$?[A-Z]+\$?(\d+)$")
 _MBAND_RE = re.compile(r"^▌ THÁNG (\d{1,2})/(\d{4})")
+_KBAND_RE = re.compile(r"^\s*▌\s*K[ỲY]\s*\d\s*[—–-]+.*?/\s*(\d{1,2})\s*/\s*(\d{4})")
 
 
 def internal_link(ws, location):
     m = _LOC_RE.search(location or "")
     if not m:
         return None
-    a = ws.cell(int(m.group(1)), 1).value
+    row = int(m.group(1))
+    if row == 1:
+        return "#all"
+    a = ws.cell(row, 1).value
     if not isinstance(a, str):
         return None
     mm = _MBAND_RE.match(a)
@@ -46,6 +51,9 @@ def internal_link(ws, location):
         return "#m:%s%02d" % (mm.group(2), int(mm.group(1)))
     if a.startswith("▌ TÓM TẮT"):
         return "#sum"
+    kk = _KBAND_RE.match(a)
+    if kk:
+        return "#m:%s%02d" % (kk.group(2), int(kk.group(1)))
     return None
 
 

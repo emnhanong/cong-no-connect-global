@@ -13,8 +13,10 @@
   ];
   const isKnownTab = (id) => TABS.some((t) => t.id === id);
   const tabList = () => (S.book ? TABS.filter((t) => S.book.sheets[t.id]) : []);
-  // lsView: khoi dang hien cua tab LICH SU ('sum' = tom tat, 'm:202612' = thang 12/2026) — chon bang hang the thang o dau tab
-  const S = { store: null, user: null, role: null, book: null, revs: {}, persisted: {}, meta: {}, active: 'phai_thu', edit: false, undo: [], grid: null, busy: 0, chain: Promise.resolve(), unsub: null, hitIdx: -1, built: false, lsView: 'sum' };
+  // view: khoi dang hien cua cac tab co hang the thang o dau tab — chon bang the:
+  //   LICH SU: 'sum' = tom tat, 'm:202612' = thang 12/2026; PHAI THU / PHAI TRA / TONG HOP: 'all' = tat ca (mac dinh), 'm:202612' = cac ky cua thang 12/2026
+  const VIEW_DEFAULT = { lich_su: 'sum', phai_thu: 'all', phai_tra: 'all', tong_hop: 'all' };
+  const S = { store: null, user: null, role: null, book: null, revs: {}, persisted: {}, meta: {}, active: 'phai_thu', edit: false, undo: [], grid: null, busy: 0, chain: Promise.resolve(), unsub: null, hitIdx: -1, built: false, view: Object.assign({}, VIEW_DEFAULT) };
 
   // ------------------------------------------------------------ tien ich DOM
   function h(tag, props) {
@@ -131,7 +133,7 @@
       onSelect: (ref) => { $('cellref').textContent = ref || ''; updateAdminButtons(); },
       onCommit: onCellCommit,
       onContext: showMenu,
-      onGo: (key) => { S.lsView = key; S.hitIdx = -1; S.grid.sel = null; $('cellref').textContent = ''; renderGrid(false); }
+      onGo: (key) => { S.view[S.active] = key; S.hitIdx = -1; S.grid.sel = null; $('cellref').textContent = ''; renderGrid(false); }
     });
     const tl = tabList(); if (!tl.some((t) => t.id === S.active)) S.active = tl[0].id;
     $('zoom').value = loadZoom();
@@ -145,15 +147,20 @@
   }
   function switchTab(id) { if (S.grid && S.grid.editing) S.grid.commit(); S.active = id; S.hitIdx = -1; S.grid.sel = null; $('cellref').textContent = ''; renderTabs(); renderGrid(false); updateAdminButtons(); }
   function cur() { return S.book.sheets[S.active]; }
-  // Tab LICH SU: chi hien khoi dang chon (tom tat hoac 1 thang) + hang tieu de/hang the (dong bang). Dang tim kiem thi hien tat ca de tim tren moi thang.
-  function applyLsView() {
+  // Tab co hang the thang: chi hien khoi dang chon + hang tieu de/hang the (dong bang). Dang tim kiem thi hien tat ca de tim tren moi thang.
+  //   LICH SU: 1 khoi (tom tat hoac 1 thang); PHAI THU / PHAI TRA / TONG HOP: 'all' = het, hoac cac ky cua 1 thang.
+  function applyView() {
     const g = S.grid; g.rowFilter = null; g.activeGo = null;
-    if (S.active !== 'lich_su') return;
-    const sh = cur(), blocks = OPS.lsBlocks(sh); if (!blocks.length) return;
-    const b = blocks.find((x) => x.key === S.lsView) || blocks[0]; S.lsView = b.key; g.activeGo = b.key;
-    if (!$('search').value.trim()) g.rowFilter = (r) => r >= b.r && r <= b.to;
+    const sid = S.active; if (!VIEW_DEFAULT[sid]) return;
+    const sh = cur(), lich = sid === 'lich_su', blocks = lich ? OPS.lsBlocks(sh) : OPS.kyBlocks(sh); if (!blocks.length) return;
+    let key = S.view[sid];
+    if (!blocks.some((x) => x.key === key)) key = lich ? blocks[0].key : 'all';
+    S.view[sid] = key; g.activeGo = key;
+    if (key === 'all' || $('search').value.trim()) return;
+    const ranges = blocks.filter((x) => x.key === key);
+    g.rowFilter = (r) => ranges.some((x) => r >= x.r && r <= x.to);
   }
-  function renderGrid(keep) { S.grid.setQuery($('search').value.trim()); S.grid.sheet = cur(); applyLsView(); applyZoom(); S.grid.setSheet(cur(), keep); markHits(false); }
+  function renderGrid(keep) { S.grid.setQuery($('search').value.trim()); S.grid.sheet = cur(); applyView(); applyZoom(); S.grid.setSheet(cur(), keep); markHits(false); }
   function applyZoom() {
     const v = $('zoom').value; let z = 1;
     if (v === 'fit') { const w = S.grid.contentWidth(); z = w ? Math.max(0.55, Math.min(1.1, (S.grid.scroller.clientWidth - 2) / w)) : 1; }
@@ -299,7 +306,7 @@
         try {
           res = OPS.markPaid(S.book, { sheetId: sid, row, date, amount: amt, method: f.method.value, bank: f.bank.value.trim(), doc: f.doc.value.trim(), note: f.note.value.trim() });
         } catch (e) { const u = S.undo.pop(); if (u) S.book.restore(u.snap); toast(e.message, 'err'); renderGrid(true); updateAdminButtons(); return; }
-        S.lsView = res.lichSuView;
+        S.view.lich_su = res.lichSuView;
         renderTabs(); renderGrid(true); save(res.changed, 'Đánh dấu đã thanh toán — ' + sh.str('B' + row) + (res.full ? '' : ' (một phần)'));
         const ml = 'tháng ' + OPS.lsKeyLabel(res.lichSuView);
         toast(res.full ? 'Đã đánh dấu thanh toán đủ. Đã cập nhật TỔNG HỢP và LỊCH SỬ (' + ml + ').' : 'Đã ghi nhận thanh toán một phần (LỊCH SỬ ' + ml + ').');

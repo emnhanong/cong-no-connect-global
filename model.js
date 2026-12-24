@@ -262,6 +262,18 @@
     st.forEach((s, i) => { s.to = i + 1 < st.length ? st[i + 1].r - 1 : sh.d.maxRow; });
     return st;
   };
+  // Cac khoi ky cua tab PHAI THU / PHAI TRA / TONG HOP: moi dong tieu de ky "▌  KỲ 1 — 01–15 / 12 / 2026 ..." bat dau 1 khoi,
+  // key = thang cua ky ('m:202612'); KỲ 1 va KỲ 2 cua cung thang co chung key (hang the thang chi hien cac khoi cung key).
+  OPS.kyBlocks = (sh) => {
+    const st = [];
+    for (let r = 1; r <= sh.d.maxRow; r++) {
+      const a = sh.value('A' + r); if (typeof a !== 'string' || a.indexOf('▌') < 0) continue;
+      const m = /^\s*▌\s*K[ỲY]\s*\d\s*[—–-]+.*?\/\s*(\d{1,2})\s*\/\s*(\d{4})/.exec(a); if (!m) continue;
+      st.push({ key: 'm:' + m[2] + ('0' + m[1]).slice(-2), r });
+    }
+    st.forEach((s, i) => { s.to = i + 1 < st.length ? st[i + 1].r - 1 : sh.d.maxRow; });
+    return st;
+  };
   // lay mau dinh dang theo loai dong tu chinh tab (dong dau tien thuoc loai do). Luu doi tuong style (id style la rieng tung tab)
   const lsHarvest = (ls) => {
     const T = {};

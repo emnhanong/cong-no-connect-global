@@ -16,7 +16,7 @@
       this.host = host; this.opt = opt || {};
       this.sheet = null; this.sel = null; this.zoom = 1; this.editing = null; this.query = '';
       this.rowFilter = null;   // (r) => bool: chi ve cac dong thoa (dong bang luon hien) — dung cho the thang cua LICH SU
-      this.activeGo = null;    // ma the dang chon ('sum' | 'm:202612') de to dam o co lien ket '#<ma>'
+      this.activeGo = null;    // ma the dang chon ('sum' | 'all' | 'm:202612') de to dam o co lien ket '#<ma>'
       this.scroller = document.createElement('div');
       this.scroller.className = 'xl-scroll';
       this.zoomer = document.createElement('div');
@@ -132,7 +132,7 @@
           }
           if (cell && cell.l && U_.isHttpUrl(cell.l)) {
             const a = document.createElement('a'); a.href = cell.l; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = text; inner.appendChild(a);
-          } else if (cell && cell.l && /^#(sum|m:\d{6})$/.test(cell.l)) {                       // the thang: lien ket noi bo
+          } else if (cell && cell.l && /^#(sum|all|m:\d{6})$/.test(cell.l)) {                       // the thang: lien ket noi bo
             const a = document.createElement('a'); a.href = '#'; a.className = 'ilink'; a.dataset.go = cell.l.slice(1); a.textContent = text; inner.appendChild(a);
             if (this.activeGo && cell.l === '#' + this.activeGo) td.classList.add('chip-on');
           } else inner.textContent = text;

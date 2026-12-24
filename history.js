@@ -61,6 +61,7 @@
       if (c === 1 && x && y && isStt(x.v) && isStt(y.v)) continue;       // STT thay doi khi chen/xoa dong: khong tinh
       tot++;
       if (x && y && valKey(x) === valKey(y) && !x.empty) same++;
+      else if (x && y && x.f !== undefined && y.f !== undefined && skel(x.f) === skel(y.f)) same++;   // cung cong thuc, chi khac ket qua (do o khac doi)
     }
     return tot ? same / tot : 0;
   }
